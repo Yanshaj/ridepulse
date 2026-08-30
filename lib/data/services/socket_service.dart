@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 import '../models/ride_room.dart';
@@ -9,8 +8,8 @@ class SocketService {
   Function(String)? onRideStarted;
   Function(bool)? onConnectionStatus;
 
-  // Optional public cloud URL when deployed
-  static String? customServerUrl;
+  // Live Cloud WebSockets Server URL on Render.com
+  static String customServerUrl = 'https://ridepulse-06mp.onrender.com';
 
   void init({
     required Function(RideRoom) onRoomStateUpdate,
@@ -21,10 +20,7 @@ class SocketService {
     onRideStarted = onRideStartedCallback;
     onConnectionStatus = onConnectionChanged;
 
-    final String serverUrl = customServerUrl ??
-        (kIsWeb
-            ? 'http://localhost:4000'
-            : (Platform.isAndroid ? 'http://10.0.2.2:4000' : 'http://localhost:4000'));
+    final String serverUrl = customServerUrl;
 
     socket = socket_io.io(
       serverUrl,
@@ -35,7 +31,7 @@ class SocketService {
     );
 
     socket.onConnect((_) {
-      debugPrint('[Socket] Connected to server: $serverUrl');
+      debugPrint('[Socket] Connected to live cloud server: $serverUrl');
       onConnectionStatus?.call(true);
     });
 
