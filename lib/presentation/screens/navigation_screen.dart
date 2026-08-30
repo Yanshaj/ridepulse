@@ -1,8 +1,8 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
+import 'package:flutter_map/flutter_map.dart' as fmap;
+import 'package:latlong2/latlong.dart' as latlong;
 import '../../core/constants/app_colors.dart';
 import '../../data/models/rider.dart';
 import '../providers/ride_provider.dart';
@@ -15,9 +15,14 @@ class NavigationScreen extends ConsumerStatefulWidget {
 }
 
 class _NavigationScreenState extends ConsumerState<NavigationScreen> {
-  final MapController _mapController = MapController();
+  gmaps.GoogleMapController? _googleMapController;
+  final fmap.MapController _fmapController = fmap.MapController();
+
   bool _isAudioMuted = false;
   bool _followMe = true;
+  bool _trafficEnabled = true;
+  bool _useNativeGoogleMaps = true; // Google Maps SDK vs Vector fallback
+  gmaps.MapType _googleMapType = gmaps.MapType.normal;
 
   void _showRiderDetailDialog(Rider rider) {
     showDialog(
@@ -77,7 +82,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             label: Text('Navigate to ${rider.name.split(' ').first}', style: const TextStyle(color: Colors.white)),
             onPressed: () {
               Navigator.pop(context);
-              _mapController.move(LatLng(rider.lat, rider.lng), 16);
+              if (_useNativeGoogleMaps && _googleMapController != null) {
+                _googleMapController!.animateCamera(
+                  gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(rider.lat, rider.lng), 16.0),
+                );
+              } else {
+                _fmapController.move(latlong.LatLng(rider.lat, rider.lng), 16.0);
+              }
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Rerouting in Google Maps to meet ${rider.name}!')),
               );
@@ -104,7 +115,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Group Radar (${riders.length} Riders)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+                Text('Google Maps Group Radar (${riders.length} Riders)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
                 IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
               ],
             ),
@@ -136,7 +147,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                       ),
                       onTap: () {
                         Navigator.pop(context);
-                        _mapController.move(LatLng(r.lat, r.lng), 15);
+                        if (_useNativeGoogleMaps && _googleMapController != null) {
+                          _googleMapController!.animateCamera(
+                            gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(r.lat, r.lng), 15.5),
+                          );
+                        } else {
+                          _fmapController.move(latlong.LatLng(r.lat, r.lng), 15.5);
+                        }
                         _showRiderDetailDialog(r);
                       },
                     ),
@@ -150,6 +167,115 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
+  void _showMapLayersDialog() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Google Maps Layer Controls', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const Icon(Icons.map, color: AppColors.cyan),
+                title: const Text('Google Maps Engine'),
+                subtitle: Text(_useNativeGoogleMaps ? 'Native Google Maps 3D SDK' : 'Vector Dark Mode'),
+                trailing: Switch(
+                  value: _useNativeGoogleMaps,
+                  onChanged: (val) {
+                    setState(() => _useNativeGoogleMaps = val);
+                    setDialogState(() {});
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.traffic, color: AppColors.trafficOrange),
+                title: const Text('Live Google Traffic Layer'),
+                subtitle: const Text('Show real-time traffic congestion colors'),
+                trailing: Switch(
+                  value: _trafficEnabled,
+                  onChanged: (val) {
+                    setState(() => _trafficEnabled = val);
+                    setDialogState(() {});
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.satellite_alt, color: AppColors.googleBlue),
+                title: const Text('Satellite / Hybrid View'),
+                subtitle: const Text('Photorealistic satellite imagery'),
+                trailing: Switch(
+                  value: _googleMapType == gmaps.MapType.satellite || _googleMapType == gmaps.MapType.hybrid,
+                  onChanged: (val) {
+                    setState(() {
+                      _googleMapType = val ? gmaps.MapType.hybrid : gmaps.MapType.normal;
+                    });
+                    setDialogState(() {});
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Set<gmaps.Marker> _buildGoogleMarkers(List<Rider> riders, double myLat, double myLng) {
+    final markers = <gmaps.Marker>{};
+
+    // ME Marker
+    markers.add(
+      gmaps.Marker(
+        markerId: const gmaps.MarkerId('me'),
+        position: gmaps.LatLng(myLat, myLng),
+        icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueAzure),
+        infoWindow: const gmaps.InfoWindow(title: 'YOU (Ride Leader)'),
+      ),
+    );
+
+    // Other group riders
+    for (final r in riders) {
+      markers.add(
+        gmaps.Marker(
+          markerId: gmaps.MarkerId(r.id),
+          position: gmaps.LatLng(r.lat, r.lng),
+          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+            r.sos ? gmaps.BitmapDescriptor.hueRed : gmaps.BitmapDescriptor.hueCyan,
+          ),
+          infoWindow: gmaps.InfoWindow(
+            title: '${r.avatar} ${r.name} (${r.speed} km/h)',
+            snippet: 'Battery: ${r.battery}% · ${r.status}',
+          ),
+          onTap: () => _showRiderDetailDialog(r),
+        ),
+      );
+    }
+
+    return markers;
+  }
+
+  Set<gmaps.Polyline> _buildGooglePolylines(List<dynamic> route) {
+    if (route.isEmpty) return {};
+
+    final points = route.map((w) => gmaps.LatLng(w.lat, w.lng)).toList();
+    return {
+      gmaps.Polyline(
+        polylineId: const gmaps.PolylineId('google_nav_route'),
+        points: points,
+        width: 6,
+        color: AppColors.googleRouteBlue,
+      ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(rideProvider);
@@ -157,148 +283,116 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     final riders = room?.riders ?? [];
     final route = room?.route ?? [];
 
-    final routePoints = route.map((w) => LatLng(w.lat, w.lng)).toList();
-    final centerPos = routePoints.isNotEmpty ? routePoints.first : LatLng(state.myLat, state.myLng);
+    final gRoutePoints = route.map((w) => gmaps.LatLng(w.lat, w.lng)).toList();
+    final fRoutePoints = route.map((w) => latlong.LatLng(w.lat, w.lng)).toList();
+    final centerGPos = gRoutePoints.isNotEmpty ? gRoutePoints.first : gmaps.LatLng(state.myLat, state.myLng);
+    final centerFPos = fRoutePoints.isNotEmpty ? fRoutePoints.first : latlong.LatLng(state.myLat, state.myLng);
 
     return Scaffold(
       body: Stack(
         children: [
-          // 🗺️ Live Navigation Map
-          FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: centerPos,
-              initialZoom: 14.5,
-              initialRotation: state.myHeading.toDouble(),
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-                subdomains: const ['a', 'b', 'c', 'd'],
+          // 🗺️ GOOGLE MAPS ENGINE (Native Google Maps SDK or Vector fallback)
+          if (_useNativeGoogleMaps) ...[
+            gmaps.GoogleMap(
+              initialCameraPosition: gmaps.CameraPosition(
+                target: centerGPos,
+                zoom: 14.5,
+                tilt: 45.0, // 3D Navigation Perspective!
+                bearing: state.myHeading.toDouble(),
               ),
-
-              // 🔵 Google Navigation Route Polyline (Glow + Sharp Blue)
-              if (routePoints.isNotEmpty) ...[
-                PolylineLayer(
-                  polylines: [
-                    Polyline(
-                      points: routePoints,
-                      strokeWidth: 8.0,
-                      color: AppColors.googleRouteBlue.withValues(alpha: 0.4),
+              mapType: _googleMapType,
+              trafficEnabled: _trafficEnabled,
+              buildingsEnabled: true,
+              myLocationEnabled: true,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: false,
+              compassEnabled: true,
+              markers: _buildGoogleMarkers(riders, state.myLat, state.myLng),
+              polylines: _buildGooglePolylines(route),
+              onMapCreated: (controller) => _googleMapController = controller,
+            ),
+          ] else ...[
+            // Vector Fallback View
+            fmap.FlutterMap(
+              mapController: _fmapController,
+              options: fmap.MapOptions(
+                initialCenter: centerFPos,
+                initialZoom: 14.5,
+                initialRotation: state.myHeading.toDouble(),
+              ),
+              children: [
+                fmap.TileLayer(
+                  urlTemplate: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
+                ),
+                if (fRoutePoints.isNotEmpty) ...[
+                  fmap.PolylineLayer(
+                    polylines: [
+                      fmap.Polyline(
+                        points: fRoutePoints,
+                        strokeWidth: 8.0,
+                        color: AppColors.googleRouteBlue.withValues(alpha: 0.4),
+                      ),
+                      fmap.Polyline(
+                        points: fRoutePoints,
+                        strokeWidth: 5.0,
+                        color: AppColors.googleRouteBlue,
+                      ),
+                    ],
+                  ),
+                ],
+                fmap.MarkerLayer(
+                  markers: [
+                    // ME Marker
+                    fmap.Marker(
+                      point: latlong.LatLng(state.myLat, state.myLng),
+                      width: 50,
+                      height: 50,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.googleBlue,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 3.5),
+                          boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.navigation, color: Colors.white, size: 20),
+                        ),
+                      ),
                     ),
-                    Polyline(
-                      points: routePoints,
-                      strokeWidth: 5.0,
-                      color: AppColors.googleRouteBlue,
-                    ),
+                    // Group Rider Markers
+                    ...riders.map((r) {
+                      return fmap.Marker(
+                        point: latlong.LatLng(r.lat, r.lng),
+                        width: 76,
+                        height: 44,
+                        child: GestureDetector(
+                          onTap: () => _showRiderDetailDialog(r),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: r.sos ? AppColors.rose : AppColors.cyan, width: 2),
+                              boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8)],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(r.avatar, style: const TextStyle(fontSize: 13)),
+                                const SizedBox(width: 4),
+                                Text(r.name.split(' ').first, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
                   ],
                 ),
               ],
-
-              // 📍 Start & Destination Pins
-              MarkerLayer(
-                markers: [
-                  if (routePoints.length > 1)
-                    Marker(
-                      point: routePoints.last,
-                      width: 36,
-                      height: 36,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.rose,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                          boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
-                        ),
-                        child: const Center(child: Text('🏁', style: TextStyle(fontSize: 16))),
-                      ),
-                    ),
-
-                  // 🔵 Iconic "ME" Google Navigation Blue Puck with Directional Chevron
-                  Marker(
-                    point: LatLng(state.myLat, state.myLng),
-                    width: 50,
-                    height: 50,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Accuracy Cone Pulse
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: AppColors.googleBlue.withValues(alpha: 0.25),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        // Center Navigation Puck
-                        Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: AppColors.googleBlue,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 3.5),
-                            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
-                          ),
-                          child: const Center(
-                            child: Icon(Icons.arrow_upward, color: Colors.white, size: 14),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // 👥 Other Group Riders' Live Moving Markers
-                  ...riders.map((r) {
-                    return Marker(
-                      point: LatLng(r.lat, r.lng),
-                      width: 76,
-                      height: 44,
-                      child: GestureDetector(
-                        onTap: () => _showRiderDetailDialog(r),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: AppColors.surface,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: r.sos ? AppColors.rose : AppColors.cyan, width: 2),
-                                boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8)],
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(r.avatar, style: const TextStyle(fontSize: 13)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    r.name.split(' ').first,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.white),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    '${r.speed}k',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: AppColors.cyan),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            // Downward pointer
-                            CustomPaint(
-                              size: const Size(8, 5),
-                              painter: _TrianglePainter(color: AppColors.surface),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ],
-          ),
+            ),
+          ],
 
           // 🟢 TOP ICONIC GOOGLE MAPS NAVIGATION GREEN HEADER BANNER
           Positioned(
@@ -321,7 +415,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Large Bold Turn Icon
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
@@ -331,7 +424,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                           child: const Icon(Icons.turn_right, color: Colors.white, size: 36),
                         ),
                         const SizedBox(width: 14),
-                        // Distance and Street Name
                         const Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -361,7 +453,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                     ),
                   ),
 
-                  // "Then" Upcoming Sub-Banner (Google Maps style)
+                  // "Then" Upcoming Sub-Banner
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     decoration: BoxDecoration(
@@ -383,12 +475,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             ),
           ),
 
-          // 🎛️ FLOATING GOOGLE MAPS CONTROL BUTTONS (Right Side)
+          // 🎛️ FLOATING GOOGLE MAPS CONTROLS (Right Side)
           Positioned(
             right: 16,
             top: 210,
             child: Column(
               children: [
+                // Layers & Google Maps Settings Toggle
+                _buildFloatingButton(
+                  icon: Icons.layers_outlined,
+                  color: AppColors.cyan,
+                  onTap: _showMapLayersDialog,
+                ),
+                const SizedBox(height: 12),
+
                 // Audio Guidance Mute Button
                 _buildFloatingButton(
                   icon: _isAudioMuted ? Icons.volume_off : Icons.volume_up,
@@ -402,13 +502,26 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 ),
                 const SizedBox(height: 12),
 
-                // Re-center Compass Button (Google style)
+                // Re-center Google Maps Compass Button
                 _buildFloatingButton(
                   icon: Icons.navigation_outlined,
                   color: _followMe ? AppColors.googleBlue : Colors.white,
                   onTap: () {
                     setState(() => _followMe = true);
-                    _mapController.move(LatLng(state.myLat, state.myLng), 15);
+                    if (_useNativeGoogleMaps && _googleMapController != null) {
+                      _googleMapController!.animateCamera(
+                        gmaps.CameraUpdate.newCameraPosition(
+                          gmaps.CameraPosition(
+                            target: gmaps.LatLng(state.myLat, state.myLng),
+                            zoom: 15.5,
+                            tilt: 45.0,
+                            bearing: state.myHeading.toDouble(),
+                          ),
+                        ),
+                      );
+                    } else {
+                      _fmapController.move(latlong.LatLng(state.myLat, state.myLng), 15.5);
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -470,7 +583,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 top: false,
                 child: Row(
                   children: [
-                    // Red Close / Exit Navigation Button
+                    // Red Exit Navigation Button
                     IconButton.filled(
                       style: IconButton.styleFrom(backgroundColor: AppColors.rose),
                       icon: const Icon(Icons.close, color: Colors.white, size: 22),
@@ -562,23 +675,4 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
       ),
     );
   }
-}
-
-class _TrianglePainter extends CustomPainter {
-  final Color color;
-  _TrianglePainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    final path = ui.Path()
-      ..moveTo(0, 0)
-      ..lineTo(size.width / 2, size.height)
-      ..lineTo(size.width, 0)
-      ..close();
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
