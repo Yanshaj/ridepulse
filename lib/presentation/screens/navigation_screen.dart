@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
@@ -23,7 +24,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   bool _isAudioMuted = false;
   bool _followMe = true;
   bool _trafficEnabled = true;
-  bool _useNativeGoogleMaps = true; // Google Maps SDK vs Vector fallback
+  bool _useNativeGoogleMaps = !kIsWeb; // Google Maps SDK on mobile vs Vector on web
   gmaps.MapType _googleMapType = gmaps.MapType.normal;
 
   void _showRiderDetailDialog(Rider rider) {
