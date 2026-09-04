@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
@@ -24,7 +23,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   bool _isAudioMuted = false;
   bool _followMe = true;
   bool _trafficEnabled = true;
-  bool _useNativeGoogleMaps = !kIsWeb; // Google Maps SDK on mobile vs Vector on web
+  bool _useNativeGoogleMaps = false; // Default to reliable OpenStreetMap road engine without requiring API keys
   gmaps.MapType _googleMapType = gmaps.MapType.normal;
 
   void _showRiderDetailDialog(Rider rider) {
@@ -356,8 +355,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               ),
               children: [
                 fmap.TileLayer(
-                  urlTemplate: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-                  subdomains: const ['a', 'b', 'c', 'd'],
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.ridepulse.app.group_ride_flutter',
+                  maxZoom: 19,
                 ),
                 if (fRoutePoints.isNotEmpty) ...[
                   fmap.PolylineLayer(
