@@ -110,12 +110,23 @@ class RideNotifier extends StateNotifier<RideState> {
     state = state.copyWith(riderName: name, avatar: avatar);
   }
 
-  void createRide(String rideName, String routeKey) {
+  void createRide(String rideName, String routeKey, {Map<String, dynamic>? customDestination}) {
+    final Map<String, dynamic>? destPayload = customDestination != null
+        ? {
+            'name': customDestination['name'] ?? rideName,
+            'lat': customDestination['lat'],
+            'lng': customDestination['lng'],
+            'originLat': customDestination['originLat'] ?? state.myLat,
+            'originLng': customDestination['originLng'] ?? state.myLng,
+          }
+        : null;
+
     _socketService.createRide(
       rideName: rideName,
       routeKey: routeKey,
       riderName: state.riderName,
       avatar: state.avatar,
+      customDestination: destPayload,
     );
     state = state.copyWith(currentScreen: 'LOBBY');
   }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
+import '../../data/services/place_search_service.dart';
 import '../providers/ride_provider.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/destination_search_sheet.dart';
 import 'profile_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -16,6 +18,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _rideNameController = TextEditingController(text: 'Manali Trip 🏔️');
   final _codeController = TextEditingController();
   String _selectedRouteKey = 'manali';
+  PlaceSearchResult? _customDestination;
 
   final List<Map<String, String>> _scenicRoutes = [
     {
@@ -48,6 +51,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     },
   ];
 
+  void _openDestinationSearch() {
+    final state = ref.read(rideProvider);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => DestinationSearchSheet(
+        userLat: state.myLat,
+        userLng: state.myLng,
+        onSelectDestination: (place) {
+          setState(() {
+            _customDestination = place;
+            _selectedRouteKey = 'custom';
+            _rideNameController.text = 'Ride to ${place.title}';
+          });
+          ref.read(rideProvider.notifier).createRide(
+                'Ride to ${place.title}',
+                'custom',
+                customDestination: {
+                  'name': place.title,
+                  'lat': place.lat,
+                  'lng': place.lng,
+                  'originLat': state.myLat,
+                  'originLng': state.myLng,
+                },
+              );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Starting Group Ride to ${place.title}! 🚀'),
+              backgroundColor: AppColors.googleNavGreen,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showCreateDialog() {
     showModalBottomSheet(
       context: context,
@@ -57,77 +97,168 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 24,
-            bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Create New Group Ride Room',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _rideNameController,
-                decoration: InputDecoration(
-                  labelText: 'Ride Title',
-                  filled: true,
-                  fillColor: AppColors.background,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        builder: (context, setModalState) {
+          final state = ref.watch(rideProvider);
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 24,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Create New Group Ride Room',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
                 ),
-              ),
-              const SizedBox(height: 16),
-              const Text('Select Navigation Route', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textMuted)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _scenicRoutes.map((r) {
-                  final isSel = _selectedRouteKey == r['key'];
-                  return ChoiceChip(
-                    label: Text(r['title']!),
-                    selected: isSel,
-                    onSelected: (val) {
-                      if (val) {
-                        setModalState(() {
-                          _selectedRouteKey = r['key']!;
-                          _rideNameController.text = r['title']!;
-                        });
-                      }
-                    },
-                    selectedColor: AppColors.cyan.withValues(alpha: 0.3),
-                    backgroundColor: AppColors.background,
-                    labelStyle: TextStyle(
-                      color: isSel ? AppColors.cyan : Colors.white70,
-                      fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    ref.read(rideProvider.notifier).createRide(
-                          _rideNameController.text.trim(),
-                          _selectedRouteKey,
-                        );
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _rideNameController,
+                  decoration: InputDecoration(
+                    labelText: 'Ride Title',
+                    filled: true,
+                    fillColor: AppColors.background,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text('Select Navigation Destination', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textMuted)),
+                const SizedBox(height: 8),
+
+                // Custom Destination Search Option
+                InkWell(
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (ctx) => DestinationSearchSheet(
+                        userLat: state.myLat,
+                        userLng: state.myLng,
+                        onSelectDestination: (place) {
+                          setModalState(() {
+                            _customDestination = place;
+                            _selectedRouteKey = 'custom';
+                            _rideNameController.text = 'Ride to ${place.title}';
+                          });
+                          setState(() {
+                            _customDestination = place;
+                            _selectedRouteKey = 'custom';
+                          });
+                        },
+                      ),
+                    );
                   },
-                  child: const Text('Generate 6-Digit Room Code 🚀'),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: _selectedRouteKey == 'custom'
+                          ? AppColors.googleBlue.withValues(alpha: 0.15)
+                          : AppColors.background,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _selectedRouteKey == 'custom' ? AppColors.googleBlue : AppColors.cardBorder,
+                        width: _selectedRouteKey == 'custom' ? 1.5 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.search, color: AppColors.googleBlue, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _customDestination != null && _selectedRouteKey == 'custom'
+                                    ? _customDestination!.title
+                                    : 'Search Any Custom Destination...',
+                                style: TextStyle(
+                                  fontWeight: _selectedRouteKey == 'custom' ? FontWeight.bold : FontWeight.normal,
+                                  color: _selectedRouteKey == 'custom' ? Colors.white : Colors.white70,
+                                  fontSize: 14,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (_customDestination != null && _selectedRouteKey == 'custom')
+                                Text(
+                                  _customDestination!.subtitle,
+                                  style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right, color: AppColors.textMuted, size: 18),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
+
+                const SizedBox(height: 12),
+                const Text('Or Pick A Popular Preset Route', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _scenicRoutes.map((r) {
+                    final isSel = _selectedRouteKey == r['key'];
+                    return ChoiceChip(
+                      label: Text(r['title']!),
+                      selected: isSel,
+                      onSelected: (val) {
+                        if (val) {
+                          setModalState(() {
+                            _selectedRouteKey = r['key']!;
+                            _rideNameController.text = r['title']!;
+                          });
+                        }
+                      },
+                      selectedColor: AppColors.cyan.withValues(alpha: 0.3),
+                      backgroundColor: AppColors.background,
+                      labelStyle: TextStyle(
+                        color: isSel ? AppColors.cyan : Colors.white70,
+                        fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      final customDest = _customDestination != null && _selectedRouteKey == 'custom'
+                          ? {
+                              'name': _customDestination!.title,
+                              'lat': _customDestination!.lat,
+                              'lng': _customDestination!.lng,
+                              'originLat': state.myLat,
+                              'originLng': state.myLng,
+                            }
+                          : null;
+
+                      ref.read(rideProvider.notifier).createRide(
+                            _rideNameController.text.trim(),
+                            _selectedRouteKey,
+                            customDestination: customDest,
+                          );
+                    },
+                    child: const Text('Generate 6-Digit Room Code 🚀'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -210,39 +341,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(30),
-                        border: Border.all(color: AppColors.cardBorder),
-                        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10)],
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.search, color: AppColors.googleBlue, size: 22),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                            child: Text(
-                              'Search destination in Google Maps...',
-                              style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                    child: InkWell(
+                      onTap: _openDestinationSearch,
+                      borderRadius: BorderRadius.circular(30),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(30),
+                          border: Border.all(color: AppColors.googleBlue.withValues(alpha: 0.4)),
+                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 10)],
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search, color: AppColors.googleBlue, size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _customDestination != null
+                                    ? _customDestination!.title
+                                    : 'Search destination in Google Maps...',
+                                style: TextStyle(
+                                  color: _customDestination != null ? Colors.white : AppColors.textMuted,
+                                  fontSize: 13,
+                                  fontWeight: _customDestination != null ? FontWeight.w600 : FontWeight.normal,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: state.isConnected ? AppColors.emerald.withValues(alpha: 0.15) : AppColors.rose.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: state.isConnected ? AppColors.emerald.withValues(alpha: 0.15) : AppColors.rose.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(radius: 3, backgroundColor: state.isConnected ? AppColors.emerald : AppColors.rose),
+                                  const SizedBox(width: 4),
+                                  Text(state.isConnected ? 'Live' : 'Offline', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: state.isConnected ? AppColors.emerald : AppColors.rose)),
+                                ],
+                              ),
                             ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(radius: 3, backgroundColor: state.isConnected ? AppColors.emerald : AppColors.rose),
-                                const SizedBox(width: 4),
-                                Text(state.isConnected ? 'Live' : 'Offline', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: state.isConnected ? AppColors.emerald : AppColors.rose)),
-                              ],
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

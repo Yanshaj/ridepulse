@@ -5,7 +5,9 @@ import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:latlong2/latlong.dart' as latlong;
 import '../../core/constants/app_colors.dart';
 import '../../data/models/rider.dart';
+import '../../data/services/place_search_service.dart';
 import '../providers/ride_provider.dart';
+import '../widgets/destination_search_sheet.dart';
 
 class NavigationScreen extends ConsumerStatefulWidget {
   const NavigationScreen({super.key});
@@ -228,7 +230,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
-  Set<gmaps.Marker> _buildGoogleMarkers(List<Rider> riders, double myLat, double myLng) {
+  Set<gmaps.Marker> _buildGoogleMarkers(List<Rider> riders, double myLat, double myLng, List<dynamic> route) {
     final markers = <gmaps.Marker>{};
 
     // ME Marker
@@ -240,6 +242,19 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         infoWindow: const gmaps.InfoWindow(title: 'YOU (Ride Leader)'),
       ),
     );
+
+    // Destination Marker
+    if (route.isNotEmpty) {
+      final dest = route.last;
+      markers.add(
+        gmaps.Marker(
+          markerId: const gmaps.MarkerId('destination_pin'),
+          position: gmaps.LatLng(dest.lat, dest.lng),
+          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueRose),
+          infoWindow: gmaps.InfoWindow(title: '🏁 Destination: ${dest.name}'),
+        ),
+      );
+    }
 
     // Other group riders
     for (final r in riders) {
@@ -288,6 +303,24 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     final centerGPos = gRoutePoints.isNotEmpty ? gRoutePoints.first : gmaps.LatLng(state.myLat, state.myLng);
     final centerFPos = fRoutePoints.isNotEmpty ? fRoutePoints.first : latlong.LatLng(state.myLat, state.myLng);
 
+    final destName = (room != null && room.destinationName.isNotEmpty) ? room.destinationName : 'Destination';
+
+    double remainingKm = 14.2;
+    if (route.isNotEmpty) {
+      final destPoint = route.last;
+      final dist = PlaceSearchService.calculateDistanceKm(state.myLat, state.myLng, destPoint.lat, destPoint.lng);
+      remainingKm = dist > 0.05 ? dist : 1.0;
+    }
+    final int etaMinutes = (remainingKm / 45 * 60).round().clamp(1, 999);
+    final arrivalTime = DateTime.now().add(Duration(minutes: etaMinutes));
+    final String formattedPeriod = arrivalTime.hour >= 12 ? 'PM' : 'AM';
+    final int hour12 = arrivalTime.hour > 12 ? arrivalTime.hour - 12 : (arrivalTime.hour == 0 ? 12 : arrivalTime.hour);
+    final String formattedTime = '$hour12:${arrivalTime.minute.toString().padLeft(2, '0')} $formattedPeriod';
+
+    final String topManeuver = route.isNotEmpty && route.first.instruction.isNotEmpty
+        ? route.first.instruction
+        : 'Continue towards $destName';
+
     return Scaffold(
       body: Stack(
         children: [
@@ -307,7 +340,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               compassEnabled: true,
-              markers: _buildGoogleMarkers(riders, state.myLat, state.myLng),
+              markers: _buildGoogleMarkers(riders, state.myLat, state.myLng, route),
               polylines: _buildGooglePolylines(route),
               onMapCreated: (controller) => _googleMapController = controller,
             ),
@@ -343,6 +376,25 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 ],
                 fmap.MarkerLayer(
                   markers: [
+                    // Destination Marker
+                    if (route.isNotEmpty) ...[
+                      fmap.Marker(
+                        point: latlong.LatLng(route.last.lat, route.last.lng),
+                        width: 50,
+                        height: 50,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.rose,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 3),
+                            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.flag, color: Colors.white, size: 22),
+                          ),
+                        ),
+                      ),
+                    ],
                     // ME Marker
                     fmap.Marker(
                       point: latlong.LatLng(state.myLat, state.myLng),
@@ -424,27 +476,29 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                           child: const Icon(Icons.turn_right, color: Colors.white, size: 36),
                         ),
                         const SizedBox(width: 14),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '300 m',
-                                style: TextStyle(
+                                remainingKm < 1 ? '${(remainingKm * 1000).toStringAsFixed(0)} m' : '${remainingKm.toStringAsFixed(1)} km',
+                                style: const TextStyle(
                                   fontSize: 26,
                                   fontWeight: FontWeight.w900,
                                   color: Colors.white,
                                   letterSpacing: -0.5,
                                 ),
                               ),
-                              SizedBox(height: 2),
+                              const SizedBox(height: 2),
                               Text(
-                                'Turn Right onto Solang Valley Rd',
-                                style: TextStyle(
+                                topManeuver,
+                                style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,
                                   color: Colors.white,
                                 ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),
@@ -460,13 +514,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                       color: Colors.black.withValues(alpha: 0.25),
                       borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Text('Then', style: TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
-                        SizedBox(width: 6),
-                        Icon(Icons.arrow_upward, color: Colors.white, size: 14),
-                        SizedBox(width: 4),
-                        Text('Continue straight for 4.2 km', style: TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                        const Text('Then', style: TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+                        const SizedBox(width: 6),
+                        const Icon(Icons.arrow_upward, color: Colors.white, size: 14),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Arrive at $destName',
+                            style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -481,6 +542,43 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             top: 210,
             child: Column(
               children: [
+                // 🔍 Search & Change Destination Button
+                _buildFloatingButton(
+                  icon: Icons.search,
+                  color: AppColors.googleBlue,
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (ctx) => DestinationSearchSheet(
+                        userLat: state.myLat,
+                        userLng: state.myLng,
+                        onSelectDestination: (place) {
+                          ref.read(rideProvider.notifier).createRide(
+                                'Ride to ${place.title}',
+                                'custom',
+                                customDestination: {
+                                  'name': place.title,
+                                  'lat': place.lat,
+                                  'lng': place.lng,
+                                  'originLat': state.myLat,
+                                  'originLng': state.myLng,
+                                },
+                              );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Rerouting group to ${place.title}! 🚀'),
+                              backgroundColor: AppColors.googleNavGreen,
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+
                 // Layers & Google Maps Settings Toggle
                 _buildFloatingButton(
                   icon: Icons.layers_outlined,
@@ -601,9 +699,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                             crossAxisAlignment: CrossAxisAlignment.baseline,
                             textBaseline: TextBaseline.alphabetic,
                             children: [
-                              const Text(
-                                '24 min',
-                                style: TextStyle(
+                              Text(
+                                '$etaMinutes min',
+                                style: const TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w900,
                                   color: AppColors.emerald,
@@ -611,7 +709,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '(14.2 km)',
+                                '(${remainingKm.toStringAsFixed(1)} km)',
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -621,9 +719,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          const Text(
-                            '11:45 AM arrival · Solang Ridge',
-                            style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                          Text(
+                            '$formattedTime arrival · $destName',
+                            style: const TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),

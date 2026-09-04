@@ -105,22 +105,42 @@ class RoomManager {
     const rideCode = code || this.generateRideCode();
     const preset = PRESET_ROUTES[routeKey] || PRESET_ROUTES.manali;
 
-    const route = customDestination
-      ? [
-          { lat: customDestination.originLat || preset.origin.lat, lng: customDestination.originLng || preset.origin.lng, name: "Start Point", instruction: "Start navigation" },
-          { lat: customDestination.lat, lng: customDestination.lng, name: customDestination.name || "Destination", instruction: "Arrive at Destination" }
-        ]
-      : preset.waypoints;
+    let route = preset.waypoints;
+    let origin = preset.origin;
+    let destination = preset.destination;
+
+    if (customDestination && customDestination.lat != null && customDestination.lng != null) {
+      const startLat = customDestination.originLat || preset.origin.lat;
+      const startLng = customDestination.originLng || preset.origin.lng;
+      const destLat = customDestination.lat;
+      const destLng = customDestination.lng;
+      const destName = customDestination.name || "Destination";
+
+      const p1Lat = startLat + (destLat - startLat) * 0.33;
+      const p1Lng = startLng + (destLng - startLng) * 0.33;
+      const p2Lat = startLat + (destLat - startLat) * 0.66;
+      const p2Lng = startLng + (destLng - startLng) * 0.66;
+
+      route = [
+        { lat: startLat, lng: startLng, name: "Departure Point", instruction: `Head towards ${destName}` },
+        { lat: p1Lat, lng: p1Lng, name: "Midway Waypoint", instruction: `Continue along highway to ${destName}` },
+        { lat: p2Lat, lng: p2Lng, name: "Approach Waypoint", instruction: `In 2 km, prepare for arrival` },
+        { lat: destLat, lng: destLng, name: destName, instruction: `Arrive at ${destName}` }
+      ];
+
+      origin = { name: "Start Point", lat: startLat, lng: startLng };
+      destination = { name: destName, lat: destLat, lng: destLng };
+    }
 
     const room = {
       code: rideCode,
       id: rideCode,
-      name: name || preset.name,
+      name: name || (customDestination ? `Ride to ${customDestination.name}` : preset.name),
       status: "LOBBY", // LOBBY -> ACTIVE -> COMPLETED
       createdAt: new Date().toISOString(),
       creatorId: creatorSocketId,
-      origin: preset.origin,
-      destination: customDestination || preset.destination,
+      origin,
+      destination,
       route,
       currentStepIndex: 0,
       safetySettings: {

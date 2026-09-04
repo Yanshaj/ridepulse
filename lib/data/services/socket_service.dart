@@ -72,12 +72,14 @@ class SocketService {
     required String routeKey,
     required String riderName,
     required String avatar,
+    Map<String, dynamic>? customDestination,
   }) {
     socket.emit('ride:create', {
       'rideName': rideName,
       'routeKey': routeKey,
       'riderName': riderName,
       'avatar': avatar,
+      if (customDestination != null) 'customDestination': customDestination,
     });
   }
 
