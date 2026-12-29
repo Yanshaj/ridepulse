@@ -39,21 +39,29 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         ),
                         borderRadius: BorderRadius.circular(24),
                         boxShadow: [
-                          BoxShadow(color: AppColors.cyan.withValues(alpha: 0.4), blurRadius: 20),
+                          BoxShadow(
+                              color: AppColors.cyan.withValues(alpha: 0.4),
+                              blurRadius: 20),
                         ],
                       ),
-                      child: const Icon(Icons.navigation, color: Colors.black, size: 40),
+                      child: const Icon(Icons.navigation,
+                          color: Colors.black, size: 40),
                     ),
                     const SizedBox(height: 16),
                     const Text(
                       'RidePulse',
-                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.5),
+                      style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                          letterSpacing: -0.5),
                     ),
                     const SizedBox(height: 4),
                     const Text(
                       'Google Maps Powered Real-Time Group Navigation',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+                      style:
+                          TextStyle(fontSize: 13, color: AppColors.textMuted),
                     ),
                   ],
                 ),
@@ -68,13 +76,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _otpSent ? 'Enter 4-Digit OTP' : 'Sign In to Your Rider Account',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                        _otpSent
+                            ? 'Enter 4-Digit OTP'
+                            : 'Sign In to Your Rider Account',
+                        style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white),
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        _otpSent ? 'We sent a verification code to ${_phoneController.text}' : 'Save ride history, vehicle profiles, and emergency contacts',
-                        style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                        _otpSent
+                            ? 'We sent a verification code to ${_phoneController.text}'
+                            : 'Save ride history, vehicle profiles, and emergency contacts',
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.textMuted),
                       ),
                       const SizedBox(height: 20),
 
@@ -83,10 +99,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           controller: _nameController,
                           decoration: InputDecoration(
                             labelText: 'Rider Full Name',
-                            prefixIcon: const Icon(Icons.person_outline, color: AppColors.cyan),
+                            prefixIcon: const Icon(Icons.person_outline,
+                                color: AppColors.cyan),
                             filled: true,
                             fillColor: AppColors.background,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -95,10 +113,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           keyboardType: TextInputType.phone,
                           decoration: InputDecoration(
                             labelText: 'Phone Number',
-                            prefixIcon: const Icon(Icons.phone_outlined, color: AppColors.cyan),
+                            prefixIcon: const Icon(Icons.phone_outlined,
+                                color: AppColors.cyan),
                             filled: true,
                             fillColor: AppColors.background,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
                         const SizedBox(height: 20),
@@ -116,12 +136,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           keyboardType: TextInputType.number,
                           maxLength: 4,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 24, letterSpacing: 10, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                              fontSize: 24,
+                              letterSpacing: 10,
+                              fontWeight: FontWeight.bold),
                           decoration: InputDecoration(
                             hintText: '1234',
                             filled: true,
                             fillColor: AppColors.background,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -129,20 +153,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           width: double.infinity,
                           height: 50,
                           child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald),
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.emerald),
                             onPressed: () {
                               ref.read(authProvider.notifier).loginWithPhone(
                                     _phoneController.text.trim(),
                                     _nameController.text.trim(),
                                   );
                             },
-                            child: const Text('Verify & Enter App 🟢', style: TextStyle(color: Colors.white)),
+                            child: const Text('Verify & Enter App 🟢',
+                                style: TextStyle(color: Colors.white)),
                           ),
                         ),
                       ],
 
                       const SizedBox(height: 20),
-                      const Center(child: Text('OR', style: TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.bold))),
+                      const Center(
+                          child: Text('OR',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textMuted,
+                                  fontWeight: FontWeight.bold))),
                       const SizedBox(height: 16),
 
                       // Google Sign-In Button
@@ -150,13 +181,19 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         width: double.infinity,
                         height: 50,
                         child: OutlinedButton.icon(
-                          icon: const Text('🇬', style: TextStyle(fontSize: 20)),
-                          label: const Text('Continue with Google Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                          icon:
+                              const Text('🇬', style: TextStyle(fontSize: 20)),
+                          label: const Text('Continue with Google Account',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600)),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: AppColors.cardBorder),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
-                          onPressed: () => ref.read(authProvider.notifier).loginWithGoogle(),
+                          onPressed: () =>
+                              ref.read(authProvider.notifier).loginWithGoogle(),
                         ),
                       ),
                     ],

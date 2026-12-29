@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
-import 'package:flutter_map/flutter_map.dart' as fmap;
 import 'package:latlong2/latlong.dart' as latlong;
+import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/constants/app_colors.dart';
 import '../../data/models/rider.dart';
-import '../../data/services/place_search_service.dart';
+import '../../data/models/route_models.dart';
+import '../../data/services/routing_service.dart';
+import '../providers/auth_provider.dart';
 import '../providers/ride_provider.dart';
 import '../widgets/destination_search_sheet.dart';
+import '../widgets/maneuver_icon.dart';
+import '../widgets/map_tile_layer.dart';
 
 class NavigationScreen extends ConsumerStatefulWidget {
   const NavigationScreen({super.key});
@@ -20,13 +25,231 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   gmaps.GoogleMapController? _googleMapController;
   final fmap.MapController _fmapController = fmap.MapController();
 
-  bool _isAudioMuted = false;
+  bool _fmapReady = false;
   bool _followMe = true;
+  bool _headingUp = true;
   bool _trafficEnabled = true;
-  bool _useNativeGoogleMaps = false; // Default to reliable OpenStreetMap road engine without requiring API keys
-  gmaps.MapType _googleMapType = gmaps.MapType.normal;
+  bool _useNativeGoogleMaps = false; // Safe reliable road tiles by default
+  MapLayerStyle _layerStyle = MapLayerStyle.dark;
+  final gmaps.MapType _googleMapType = gmaps.MapType.normal;
 
-  void _showRiderDetailDialog(Rider rider) {
+  @override
+  void initState() {
+    super.initState();
+    try {
+      WakelockPlus.enable();
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    try {
+      WakelockPlus.disable();
+    } catch (_) {}
+    _googleMapController?.dispose();
+    super.dispose();
+  }
+
+  void _moveCamera(double lat, double lng, {double? zoom, double? bearing}) {
+    if (_useNativeGoogleMaps && _googleMapController != null) {
+      _googleMapController!.animateCamera(
+        gmaps.CameraUpdate.newCameraPosition(
+          gmaps.CameraPosition(
+            target: gmaps.LatLng(lat, lng),
+            zoom: zoom ?? 16.0,
+            tilt: 45.0,
+            bearing: bearing ?? 0.0,
+          ),
+        ),
+      );
+    } else if (_fmapReady) {
+      try {
+        _fmapController.moveAndRotate(
+          latlong.LatLng(lat, lng),
+          zoom ?? _fmapController.camera.zoom,
+          bearing != null ? -bearing : 0.0,
+        );
+      } catch (_) {}
+    }
+  }
+
+  void _fitRouteOverview(List<latlong.LatLng> routePoints) {
+    if (routePoints.length < 2) return;
+    setState(() => _followMe = false);
+
+    if (_useNativeGoogleMaps && _googleMapController != null) {
+      double minLat = routePoints.first.latitude;
+      double maxLat = routePoints.first.latitude;
+      double minLng = routePoints.first.longitude;
+      double maxLng = routePoints.first.longitude;
+      for (final p in routePoints) {
+        if (p.latitude < minLat) minLat = p.latitude;
+        if (p.latitude > maxLat) maxLat = p.latitude;
+        if (p.longitude < minLng) minLng = p.longitude;
+        if (p.longitude > maxLng) maxLng = p.longitude;
+      }
+      _googleMapController!.animateCamera(
+        gmaps.CameraUpdate.newLatLngBounds(
+          gmaps.LatLngBounds(
+            southwest: gmaps.LatLng(minLat, minLng),
+            northeast: gmaps.LatLng(maxLat, maxLng),
+          ),
+          80,
+        ),
+      );
+    } else if (_fmapReady) {
+      try {
+        final bounds = fmap.LatLngBounds.fromPoints(routePoints);
+        _fmapController.fitCamera(
+          fmap.CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.fromLTRB(48, 170, 68, 130),
+            maxZoom: 16.5,
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  void _showDirectionsStepsSheet(
+    List<RouteStep> steps,
+    int activeStepIndex,
+    String destinationName,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        minChildSize: 0.35,
+        builder: (_, scrollController) => Column(
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(top: 12, bottom: 10),
+              decoration: BoxDecoration(
+                color: AppColors.cardBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Directions to $destinationName',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white70),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(color: AppColors.cardBorder, height: 1),
+            Expanded(
+              child: steps.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No step-by-step maneuvers available for this route.',
+                        style: TextStyle(color: AppColors.textMuted),
+                      ),
+                    )
+                  : ListView.separated(
+                      controller: scrollController,
+                      itemCount: steps.length,
+                      separatorBuilder: (_, __) => const Divider(
+                        height: 1,
+                        indent: 62,
+                        color: AppColors.cardBorder,
+                      ),
+                      itemBuilder: (_, idx) {
+                        final step = steps[idx];
+                        final isCurrent = idx == activeStepIndex;
+                        final isPast = idx < activeStepIndex;
+                        return ListTile(
+                          tileColor: isCurrent
+                              ? AppColors.googleNavGreen.withValues(alpha: 0.16)
+                              : null,
+                          leading: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: isCurrent
+                                  ? AppColors.googleNavGreen
+                                  : isPast
+                                      ? AppColors.card
+                                      : AppColors.background,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              maneuverIconFor(
+                                step.maneuverType,
+                                step.maneuverModifier,
+                              ),
+                              color: isPast ? AppColors.textMuted : Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                          title: Text(
+                            step.instruction,
+                            style: TextStyle(
+                              fontWeight: isCurrent
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                              color: isPast
+                                  ? AppColors.textMuted
+                                  : Colors.white,
+                              fontSize: 14,
+                            ),
+                          ),
+                          trailing: step.distanceMeters > 0
+                              ? Text(
+                                  formatDistance(step.distanceMeters),
+                                  style: TextStyle(
+                                    color: isCurrent
+                                        ? AppColors.emerald
+                                        : AppColors.textSecondary,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                )
+                              : null,
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            setState(() => _followMe = false);
+                            _moveCamera(step.lat, step.lng, zoom: 17.0, bearing: 0);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRiderDetailDialog(Rider rider, double myLat, double myLng) {
+    final distMeters =
+        RoutingService.distanceMeters(myLat, myLng, rider.lat, rider.lng);
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -43,8 +266,21 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(rider.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.white)),
-                  const Text('🟢 Live in Group', style: TextStyle(fontSize: 12, color: AppColors.emerald, fontWeight: FontWeight.bold)),
+                  Text(rider.name,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                          color: Colors.white)),
+                  Text(
+                    rider.sos
+                        ? 'SOS EMERGENCY'
+                        : '${rider.status} · ${formatDistance(distMeters)} away',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: rider.sos ? AppColors.rose : AppColors.emerald,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -57,19 +293,23 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               dense: true,
               leading: const Icon(Icons.speed, color: AppColors.cyan),
               title: const Text('Speed'),
-              trailing: Text('${rider.speed} km/h', style: const TextStyle(fontWeight: FontWeight.bold)),
+              trailing: Text('${rider.speed} km/h',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
             ListTile(
               dense: true,
-              leading: const Icon(Icons.battery_charging_full, color: AppColors.emerald),
+              leading: const Icon(Icons.battery_charging_full,
+                  color: AppColors.emerald),
               title: const Text('Battery'),
-              trailing: Text('${rider.battery}%', style: const TextStyle(fontWeight: FontWeight.bold)),
+              trailing: Text('${rider.battery}%',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
             ListTile(
               dense: true,
-              leading: const Icon(Icons.compass_calibration, color: AppColors.amber),
-              title: const Text('Heading'),
-              trailing: Text('${rider.heading}°', style: const TextStyle(fontWeight: FontWeight.bold)),
+              leading: const Icon(Icons.gps_fixed, color: AppColors.amber),
+              title: const Text('GPS Accuracy'),
+              trailing: Text('±${rider.accuracy.toStringAsFixed(0)} m',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -79,20 +319,23 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             child: const Text('Close'),
           ),
           ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.googleBlue),
+            style:
+                ElevatedButton.styleFrom(backgroundColor: AppColors.googleBlue),
             icon: const Icon(Icons.navigation, size: 16, color: Colors.white),
-            label: Text('Navigate to ${rider.name.split(' ').first}', style: const TextStyle(color: Colors.white)),
-            onPressed: () {
+            label: Text(
+              'Route to ${rider.name.split(' ').first}',
+              style: const TextStyle(color: Colors.white),
+            ),
+            onPressed: () async {
               Navigator.pop(context);
-              if (_useNativeGoogleMaps && _googleMapController != null) {
-                _googleMapController!.animateCamera(
-                  gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(rider.lat, rider.lng), 16.0),
-                );
-              } else {
-                _fmapController.move(latlong.LatLng(rider.lat, rider.lng), 16.0);
-              }
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Rerouting in Google Maps to meet ${rider.name}!')),
+              setState(() => _followMe = true);
+              await ref.read(rideProvider.notifier).navigateToRider(rider);
+              if (!mounted) return;
+              ScaffoldMessenger.of(this.context).showSnackBar(
+                SnackBar(
+                  content: Text('Calculated road route to ${rider.name}'),
+                  backgroundColor: AppColors.googleNavGreen,
+                ),
               );
             },
           ),
@@ -101,7 +344,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
-  void _showRidersBottomSheet(BuildContext context, List<Rider> riders) {
+  void _showRidersBottomSheet(
+    BuildContext context,
+    List<Rider> riders,
+    double myLat,
+    double myLng,
+  ) {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surface,
@@ -117,8 +365,18 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Google Maps Group Radar (${riders.length} Riders)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+                Text(
+                  'Group Radar (${riders.length} ${riders.length == 1 ? 'Rider' : 'Riders'})',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -128,35 +386,58 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 itemCount: riders.length,
                 itemBuilder: (context, index) {
                   final r = riders[index];
-                  final dist = r.distances.values.isNotEmpty ? '${r.distances.values.first} m' : 'Nearby';
+                  final distMeters = RoutingService.distanceMeters(
+                      myLat, myLng, r.lat, r.lng);
+                  final isSelf = r.id == 'me';
 
                   return Card(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: AppColors.background,
-                        child: Text(r.avatar, style: const TextStyle(fontSize: 18)),
+                        child: Text(r.avatar,
+                            style: const TextStyle(fontSize: 18)),
                       ),
-                      title: Text(r.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('Speed: ${r.speed} km/h • Battery: ${r.battery}%'),
+                      title: Text(
+                        isSelf ? '${r.name} (You)' : r.name,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        '${r.speed} km/h · ±${r.accuracy.toStringAsFixed(0)}m GPS',
+                      ),
                       trailing: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Text(dist, style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.cyan)),
-                          Text(r.status == 'ONLINE' ? '🟢 Online' : '🟡 Stale', style: const TextStyle(fontSize: 11)),
+                          Text(
+                            isSelf ? 'Here' : formatDistance(distMeters),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.cyan,
+                            ),
+                          ),
+                          Text(
+                            r.sos
+                                ? 'SOS'
+                                : (r.status == 'STALE' ? 'Stale' : 'Online'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: r.sos
+                                  ? AppColors.rose
+                                  : (r.status == 'STALE'
+                                      ? AppColors.amber
+                                      : AppColors.emerald),
+                            ),
+                          ),
                         ],
                       ),
                       onTap: () {
                         Navigator.pop(context);
-                        if (_useNativeGoogleMaps && _googleMapController != null) {
-                          _googleMapController!.animateCamera(
-                            gmaps.CameraUpdate.newLatLngZoom(gmaps.LatLng(r.lat, r.lng), 15.5),
-                          );
-                        } else {
-                          _fmapController.move(latlong.LatLng(r.lat, r.lng), 15.5);
+                        setState(() => _followMe = false);
+                        _moveCamera(r.lat, r.lng, zoom: 16.0, bearing: 0);
+                        if (!isSelf) {
+                          _showRiderDetailDialog(r, myLat, myLng);
                         }
-                        _showRiderDetailDialog(r);
                       },
                     ),
                   );
@@ -169,107 +450,102 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
-  void _showMapLayersDialog() {
-    showModalBottomSheet(
+  void _confirmExitRide(BuildContext context) {
+    showDialog(
       context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Google Maps Layer Controls', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(Icons.map, color: AppColors.cyan),
-                title: const Text('Google Maps Engine'),
-                subtitle: Text(_useNativeGoogleMaps ? 'Native Google Maps 3D SDK' : 'Vector Dark Mode'),
-                trailing: Switch(
-                  value: _useNativeGoogleMaps,
-                  onChanged: (val) {
-                    setState(() => _useNativeGoogleMaps = val);
-                    setDialogState(() {});
-                  },
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.traffic, color: AppColors.trafficOrange),
-                title: const Text('Live Google Traffic Layer'),
-                subtitle: const Text('Show real-time traffic congestion colors'),
-                trailing: Switch(
-                  value: _trafficEnabled,
-                  onChanged: (val) {
-                    setState(() => _trafficEnabled = val);
-                    setDialogState(() {});
-                  },
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.satellite_alt, color: AppColors.googleBlue),
-                title: const Text('Satellite / Hybrid View'),
-                subtitle: const Text('Photorealistic satellite imagery'),
-                trailing: Switch(
-                  value: _googleMapType == gmaps.MapType.satellite || _googleMapType == gmaps.MapType.hybrid,
-                  onChanged: (val) {
-                    setState(() {
-                      _googleMapType = val ? gmaps.MapType.hybrid : gmaps.MapType.normal;
-                    });
-                    setDialogState(() {});
-                  },
-                ),
-              ),
-            ],
-          ),
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.flag_outlined, color: AppColors.rose),
+            SizedBox(width: 10),
+            Text(
+              'End Navigation?',
+              style:
+                  TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+            ),
+          ],
         ),
+        content: const Text(
+          'Stop turn-by-turn navigation and leave this ride?',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Keep Riding'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final notifier = ref.read(rideProvider.notifier);
+              final summary = notifier.buildCompletedRideSummary();
+              if (summary != null) {
+                await ref
+                    .read(authProvider.notifier)
+                    .recordCompletedRide(summary);
+              }
+              notifier.leaveRide();
+            },
+            child: const Text(
+              'End Ride',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Set<gmaps.Marker> _buildGoogleMarkers(List<Rider> riders, double myLat, double myLng, List<dynamic> route) {
-    final markers = <gmaps.Marker>{};
-
-    // ME Marker
-    markers.add(
+  Set<gmaps.Marker> _buildGoogleMarkers(
+    List<Rider> riders,
+    double myLat,
+    double myLng,
+    List<dynamic> route,
+    String destName,
+  ) {
+    final markers = <gmaps.Marker>{
       gmaps.Marker(
         markerId: const gmaps.MarkerId('me'),
         position: gmaps.LatLng(myLat, myLng),
-        icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueAzure),
-        infoWindow: const gmaps.InfoWindow(title: 'YOU (Ride Leader)'),
+        icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+            gmaps.BitmapDescriptor.hueAzure),
+        infoWindow: const gmaps.InfoWindow(title: 'You'),
       ),
-    );
+    };
 
-    // Destination Marker
     if (route.isNotEmpty) {
       final dest = route.last;
       markers.add(
         gmaps.Marker(
           markerId: const gmaps.MarkerId('destination_pin'),
           position: gmaps.LatLng(dest.lat, dest.lng),
-          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(gmaps.BitmapDescriptor.hueRose),
-          infoWindow: gmaps.InfoWindow(title: '🏁 Destination: ${dest.name}'),
+          icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
+              gmaps.BitmapDescriptor.hueRose),
+          infoWindow: gmaps.InfoWindow(title: destName),
         ),
       );
     }
 
-    // Other group riders
     for (final r in riders) {
+      if (r.id == 'me') continue;
       markers.add(
         gmaps.Marker(
           markerId: gmaps.MarkerId(r.id),
           position: gmaps.LatLng(r.lat, r.lng),
           icon: gmaps.BitmapDescriptor.defaultMarkerWithHue(
-            r.sos ? gmaps.BitmapDescriptor.hueRed : gmaps.BitmapDescriptor.hueCyan,
+            r.sos
+                ? gmaps.BitmapDescriptor.hueRed
+                : gmaps.BitmapDescriptor.hueCyan,
           ),
           infoWindow: gmaps.InfoWindow(
             title: '${r.avatar} ${r.name} (${r.speed} km/h)',
             snippet: 'Battery: ${r.battery}% · ${r.status}',
           ),
-          onTap: () => _showRiderDetailDialog(r),
+          onTap: () => _showRiderDetailDialog(r, myLat, myLng),
         ),
       );
     }
@@ -278,14 +554,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
   }
 
   Set<gmaps.Polyline> _buildGooglePolylines(List<dynamic> route) {
-    if (route.isEmpty) return {};
-
+    if (route.length < 2) return {};
     final points = route.map((w) => gmaps.LatLng(w.lat, w.lng)).toList();
     return {
       gmaps.Polyline(
-        polylineId: const gmaps.PolylineId('google_nav_route'),
+        polylineId: const gmaps.PolylineId('active_nav_route'),
         points: points,
-        width: 6,
+        width: 7,
         color: AppColors.googleRouteBlue,
       ),
     };
@@ -297,41 +572,69 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     final room = state.currentRoom;
     final riders = room?.riders ?? [];
     final route = room?.route ?? [];
+    final steps = room?.steps ?? [];
 
-    final gRoutePoints = route.map((w) => gmaps.LatLng(w.lat, w.lng)).toList();
-    final fRoutePoints = route.map((w) => latlong.LatLng(w.lat, w.lng)).toList();
-    final centerGPos = gRoutePoints.isNotEmpty ? gRoutePoints.first : gmaps.LatLng(state.myLat, state.myLng);
-    final centerFPos = fRoutePoints.isNotEmpty ? fRoutePoints.first : latlong.LatLng(state.myLat, state.myLng);
+    final fRoutePoints =
+        route.map((w) => latlong.LatLng(w.lat, w.lng)).toList();
+    final myPosF = latlong.LatLng(state.myLat, state.myLng);
+    final myPosG = gmaps.LatLng(state.myLat, state.myLng);
 
-    final destName = (room != null && room.destinationName.isNotEmpty) ? room.destinationName : 'Destination';
+    final destName = (room != null && room.destinationName.isNotEmpty)
+        ? room.destinationName
+        : 'Destination';
 
-    double remainingKm = 14.2;
-    if (route.isNotEmpty) {
-      final destPoint = route.last;
-      final dist = PlaceSearchService.calculateDistanceKm(state.myLat, state.myLng, destPoint.lat, destPoint.lng);
-      remainingKm = dist > 0.05 ? dist : 1.0;
-    }
-    final int etaMinutes = (remainingKm / 45 * 60).round().clamp(1, 999);
-    final arrivalTime = DateTime.now().add(Duration(minutes: etaMinutes));
-    final String formattedPeriod = arrivalTime.hour >= 12 ? 'PM' : 'AM';
-    final int hour12 = arrivalTime.hour > 12 ? arrivalTime.hour - 12 : (arrivalTime.hour == 0 ? 12 : arrivalTime.hour);
-    final String formattedTime = '$hour12:${arrivalTime.minute.toString().padLeft(2, '0')} $formattedPeriod';
+    final remainingMeters = state.remainingDistanceMeters > 0
+        ? state.remainingDistanceMeters
+        : (room?.totalDistanceMeters ?? 0.0);
+    final remainingSeconds = state.remainingDurationSeconds > 0
+        ? state.remainingDurationSeconds
+        : (room?.totalDurationSeconds ?? 0.0);
 
-    final String topManeuver = route.isNotEmpty && route.first.instruction.isNotEmpty
-        ? route.first.instruction
-        : 'Continue towards $destName';
+    final currentStep = state.currentStep;
+    final nextStep = state.nextStep;
+    final maneuverInstruction = state.hasArrived
+        ? 'You have arrived at $destName'
+        : state.isRerouting
+            ? 'Recalculating route...'
+            : (currentStep?.instruction ?? 'Continue towards $destName');
+    final maneuverDistMeters = state.hasArrived
+        ? 0.0
+        : (state.distanceToNextStepMeters > 0
+            ? state.distanceToNextStepMeters
+            : remainingMeters);
+
+    final maneuverIcon = state.hasArrived
+        ? Icons.flag
+        : state.isRerouting
+            ? Icons.sync
+            : maneuverIconFor(
+                currentStep?.maneuverType ?? 'continue',
+                currentStep?.maneuverModifier ?? 'straight',
+              );
+
+    // Safely follow rider when live GPS moves
+    ref.listen<RideState>(rideProvider, (prev, next) {
+      if (_followMe &&
+          (prev?.myLat != next.myLat || prev?.myLng != next.myLng)) {
+        _moveCamera(
+          next.myLat,
+          next.myLng,
+          bearing: _headingUp ? next.myHeading.toDouble() : 0.0,
+        );
+      }
+    });
 
     return Scaffold(
       body: Stack(
         children: [
-          // 🗺️ GOOGLE MAPS ENGINE (Native Google Maps SDK or Vector fallback)
-          if (_useNativeGoogleMaps) ...[
+          // 🗺️ MAP ENGINE
+          if (_useNativeGoogleMaps)
             gmaps.GoogleMap(
               initialCameraPosition: gmaps.CameraPosition(
-                target: centerGPos,
-                zoom: 14.5,
-                tilt: 45.0, // 3D Navigation Perspective!
-                bearing: state.myHeading.toDouble(),
+                target: myPosG,
+                zoom: 16.0,
+                tilt: 45.0,
+                bearing: _headingUp ? state.myHeading.toDouble() : 0.0,
               ),
               mapType: _googleMapType,
               trafficEnabled: _trafficEnabled,
@@ -340,213 +643,351 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               compassEnabled: true,
-              markers: _buildGoogleMarkers(riders, state.myLat, state.myLng, route),
+              markers: _buildGoogleMarkers(
+                  riders, state.myLat, state.myLng, route, destName),
               polylines: _buildGooglePolylines(route),
               onMapCreated: (controller) => _googleMapController = controller,
-            ),
-          ] else ...[
-            // Vector Fallback View
+            )
+          else
             fmap.FlutterMap(
               mapController: _fmapController,
               options: fmap.MapOptions(
-                initialCenter: centerFPos,
-                initialZoom: 14.5,
-                initialRotation: state.myHeading.toDouble(),
+                initialCenter: myPosF,
+                initialZoom: 16.0,
+                initialRotation: _headingUp ? -state.myHeading.toDouble() : 0.0,
+                onMapReady: () {
+                  _fmapReady = true;
+                },
+                onPositionChanged: (pos, hasGesture) {
+                  if (hasGesture && _followMe) {
+                    setState(() => _followMe = false);
+                  }
+                },
               ),
               children: [
-                fmap.TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.ridepulse.app.group_ride_flutter',
-                  maxZoom: 19,
-                ),
-                if (fRoutePoints.isNotEmpty) ...[
+                _layerStyle.toTileLayer(),
+
+                // Real road polyline
+                if (fRoutePoints.length >= 2)
                   fmap.PolylineLayer(
                     polylines: [
                       fmap.Polyline(
                         points: fRoutePoints,
-                        strokeWidth: 8.0,
-                        color: AppColors.googleRouteBlue.withValues(alpha: 0.4),
+                        strokeWidth: 10.0,
+                        color: AppColors.googleRouteBlue.withValues(alpha: 0.3),
                       ),
                       fmap.Polyline(
                         points: fRoutePoints,
-                        strokeWidth: 5.0,
-                        color: AppColors.googleRouteBlue,
+                        strokeWidth: 6.0,
+                        color: (room?.isRealRoute ?? true)
+                            ? AppColors.googleRouteBlue
+                            : AppColors.amber,
+                        isDotted: !(room?.isRealRoute ?? true),
                       ),
                     ],
                   ),
-                ],
+
                 fmap.MarkerLayer(
                   markers: [
-                    // Destination Marker
-                    if (route.isNotEmpty) ...[
+                    // Destination Flag Marker
+                    if (fRoutePoints.isNotEmpty)
                       fmap.Marker(
-                        point: latlong.LatLng(route.last.lat, route.last.lng),
-                        width: 50,
-                        height: 50,
+                        point: fRoutePoints.last,
+                        width: 44,
+                        height: 44,
                         child: Container(
                           decoration: BoxDecoration(
                             color: AppColors.rose,
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white, width: 3),
-                            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black45, blurRadius: 8)
+                            ],
                           ),
-                          child: const Center(
-                            child: Icon(Icons.flag, color: Colors.white, size: 22),
-                          ),
+                          child: const Icon(Icons.flag,
+                              color: Colors.white, size: 22),
                         ),
                       ),
-                    ],
-                    // ME Marker
-                    fmap.Marker(
-                      point: latlong.LatLng(state.myLat, state.myLng),
-                      width: 50,
-                      height: 50,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.googleBlue,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 3.5),
-                          boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8)],
+
+                    // Other Real Group Riders
+                    ...riders.where((r) => r.id != 'me').map(
+                          (r) => fmap.Marker(
+                            point: latlong.LatLng(r.lat, r.lng),
+                            width: 82,
+                            height: 42,
+                            child: GestureDetector(
+                              onTap: () => _showRiderDetailDialog(
+                                  r, state.myLat, state.myLng),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: r.sos
+                                        ? AppColors.rose
+                                        : (r.status == 'STALE'
+                                            ? AppColors.amber
+                                            : AppColors.cyan),
+                                    width: 2,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                        color: Colors.black54, blurRadius: 8)
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(r.avatar,
+                                        style: const TextStyle(fontSize: 13)),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        r.name.split(' ').first,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 11,
+                                          color: Colors.white,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        child: const Center(
-                          child: Icon(Icons.navigation, color: Colors.white, size: 20),
+
+                    // Live User Navigation Puck (rotates with real GPS heading)
+                    fmap.Marker(
+                      point: myPosF,
+                      width: 48,
+                      height: 48,
+                      child: Transform.rotate(
+                        angle: state.myHeading * 3.1415926535 / 180.0,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.googleBlue,
+                            shape: BoxShape.circle,
+                            border:
+                                Border.all(color: Colors.white, width: 3.5),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black45, blurRadius: 8)
+                            ],
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.navigation,
+                                color: Colors.white, size: 22),
+                          ),
                         ),
                       ),
                     ),
-                    // Group Rider Markers
-                    ...riders.map((r) {
-                      return fmap.Marker(
-                        point: latlong.LatLng(r.lat, r.lng),
-                        width: 76,
-                        height: 44,
-                        child: GestureDetector(
-                          onTap: () => _showRiderDetailDialog(r),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: r.sos ? AppColors.rose : AppColors.cyan, width: 2),
-                              boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8)],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(r.avatar, style: const TextStyle(fontSize: 13)),
-                                const SizedBox(width: 4),
-                                Text(r.name.split(' ').first, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.white)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
                   ],
                 ),
               ],
             ),
-          ],
 
-          // 🟢 TOP ICONIC GOOGLE MAPS NAVIGATION GREEN HEADER BANNER
+          // 🟢 TOP GOOGLE MAPS TURN-BY-TURN BANNER (tappable for all steps!)
           Positioned(
-            top: 44,
-            left: 14,
-            right: 14,
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.googleNavDarkGreen,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: const [
-                  BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 4)),
-                ],
-              ),
-              child: Column(
-                children: [
-                  // Main Maneuver Banner
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppColors.googleNavGreen,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: const Icon(Icons.turn_right, color: Colors.white, size: 36),
+            top: MediaQuery.of(context).padding.top + 10,
+            left: 12,
+            right: 12,
+            child: Column(
+              children: [
+                GestureDetector(
+                  onTap: () => _showDirectionsStepsSheet(
+                    steps,
+                    state.activeStepIndex,
+                    destName,
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: state.hasArrived
+                          ? AppColors.googleNavGreen
+                          : state.isRerouting
+                              ? AppColors.googleBlue
+                              : AppColors.googleNavDarkGreen,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Colors.black45,
+                          blurRadius: 16,
+                          offset: Offset(0, 4),
                         ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          child: Row(
                             children: [
-                              Text(
-                                remainingKm < 1 ? '${(remainingKm * 1000).toStringAsFixed(0)} m' : '${remainingKm.toStringAsFixed(1)} km',
-                                style: const TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w900,
-                                  color: Colors.white,
-                                  letterSpacing: -0.5,
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Icon(maneuverIcon,
+                                    color: Colors.white, size: 34),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (!state.hasArrived && !state.isRerouting)
+                                      Text(
+                                        formatDistance(maneuverDistMeters),
+                                        style: const TextStyle(
+                                          fontSize: 25,
+                                          fontWeight: FontWeight.w900,
+                                          color: Colors.white,
+                                          letterSpacing: -0.5,
+                                        ),
+                                      ),
+                                    Text(
+                                      maneuverInstruction,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                topManeuver,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              const Icon(Icons.list,
+                                  color: Colors.white70, size: 20),
                             ],
                           ),
                         ),
+                        if (nextStep != null && !state.hasArrived)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              borderRadius: const BorderRadius.vertical(
+                                  bottom: Radius.circular(18)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Text(
+                                  'Then',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.white70,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  maneuverIconFor(nextStep.maneuverType,
+                                      nextStep.maneuverModifier),
+                                  color: Colors.white,
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    nextStep.instruction,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                       ],
                     ),
                   ),
+                ),
 
-                  // "Then" Upcoming Sub-Banner
+                // SOS Emergency Banner
+                if (room?.sosActive == true) ...[
+                  const SizedBox(height: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.25),
-                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
+                      color: AppColors.rose,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black45, blurRadius: 10)
+                      ],
                     ),
                     child: Row(
                       children: [
-                        const Text('Then', style: TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.arrow_upward, color: Colors.white, size: 14),
-                        const SizedBox(width: 4),
+                        const Icon(Icons.warning_amber_rounded,
+                            color: Colors.white),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Arrive at $destName',
-                            style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            'SOS ACTIVE — ${room?.sosRider ?? 'A rider'} requested help!',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else if (room != null && room.isRealRoute == false) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color: AppColors.amber.withValues(alpha: 0.6)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.wifi_off, color: AppColors.amber, size: 15),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Offline direct line — reconnect to fetch road turns',
+                            style:
+                                TextStyle(fontSize: 11, color: AppColors.amber),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ],
-              ),
+              ],
             ),
           ),
 
-          // 🎛️ FLOATING GOOGLE MAPS CONTROLS (Right Side)
+          // 🎛️ FLOATING RIGHT CONTROLS
           Positioned(
-            right: 16,
-            top: 210,
+            right: 14,
+            top: MediaQuery.of(context).padding.top + 148,
             child: Column(
               children: [
-                // 🔍 Search & Change Destination Button
                 _buildFloatingButton(
                   icon: Icons.search,
                   color: AppColors.googleBlue,
+                  tooltip: 'Search / change destination',
                   onTap: () {
                     showModalBottomSheet(
                       context: context,
@@ -556,89 +997,103 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                         userLat: state.myLat,
                         userLng: state.myLng,
                         onSelectDestination: (place) {
-                          ref.read(rideProvider.notifier).createRide(
-                                'Ride to ${place.title}',
-                                'custom',
-                                customDestination: {
-                                  'name': place.title,
-                                  'lat': place.lat,
-                                  'lng': place.lng,
-                                  'originLat': state.myLat,
-                                  'originLng': state.myLng,
-                                },
+                          ref.read(rideProvider.notifier).rerouteToDestination(
+                                destName: place.title,
+                                destLat: place.lat,
+                                destLng: place.lng,
                               );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Rerouting group to ${place.title}! 🚀'),
-                              backgroundColor: AppColors.googleNavGreen,
-                            ),
-                          );
+                        },
+                        onStartNavigationNow: (place) {
+                          ref.read(rideProvider.notifier).rerouteToDestination(
+                                destName: place.title,
+                                destLat: place.lat,
+                                destLng: place.lng,
+                              );
                         },
                       ),
                     );
                   },
                 ),
-                const SizedBox(height: 12),
-
-                // Layers & Google Maps Settings Toggle
+                const SizedBox(height: 10),
                 _buildFloatingButton(
                   icon: Icons.layers_outlined,
-                  color: AppColors.cyan,
-                  onTap: _showMapLayersDialog,
+                  color: Colors.white,
+                  tooltip: 'Map type',
+                  onTap: () => showMapLayerPickerSheet(
+                    context: context,
+                    currentStyle: _layerStyle,
+                    useNativeGoogleMaps: _useNativeGoogleMaps,
+                    trafficEnabled: _trafficEnabled,
+                    onStyleChanged: (style) =>
+                        setState(() => _layerStyle = style),
+                    onToggleNativeGoogleMaps: (val) =>
+                        setState(() => _useNativeGoogleMaps = val),
+                    onToggleTraffic: (val) =>
+                        setState(() => _trafficEnabled = val),
+                  ),
                 ),
-                const SizedBox(height: 12),
-
-                // Audio Guidance Mute Button
+                const SizedBox(height: 10),
                 _buildFloatingButton(
-                  icon: _isAudioMuted ? Icons.volume_off : Icons.volume_up,
-                  color: _isAudioMuted ? AppColors.textMuted : Colors.white,
+                  icon: Icons.alt_route,
+                  color: Colors.white,
+                  tooltip: 'Route overview',
+                  onTap: () => _fitRouteOverview(fRoutePoints),
+                ),
+                const SizedBox(height: 10),
+                _buildFloatingButton(
+                  icon: _headingUp ? Icons.explore : Icons.north,
+                  color: _headingUp ? AppColors.cyan : Colors.white,
+                  tooltip: _headingUp ? 'Heading up' : 'North up',
                   onTap: () {
-                    setState(() => _isAudioMuted = !_isAudioMuted);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(_isAudioMuted ? 'Voice guidance muted' : 'Voice guidance enabled')),
+                    setState(() {
+                      _headingUp = !_headingUp;
+                      _followMe = true;
+                    });
+                    _moveCamera(
+                      state.myLat,
+                      state.myLng,
+                      zoom: 16.0,
+                      bearing: _headingUp ? state.myHeading.toDouble() : 0.0,
                     );
                   },
                 ),
-                const SizedBox(height: 12),
-
-                // Re-center Google Maps Compass Button
+                const SizedBox(height: 10),
                 _buildFloatingButton(
-                  icon: Icons.navigation_outlined,
+                  icon: Icons.my_location,
                   color: _followMe ? AppColors.googleBlue : Colors.white,
+                  tooltip: 'Re-center',
                   onTap: () {
                     setState(() => _followMe = true);
-                    if (_useNativeGoogleMaps && _googleMapController != null) {
-                      _googleMapController!.animateCamera(
-                        gmaps.CameraUpdate.newCameraPosition(
-                          gmaps.CameraPosition(
-                            target: gmaps.LatLng(state.myLat, state.myLng),
-                            zoom: 15.5,
-                            tilt: 45.0,
-                            bearing: state.myHeading.toDouble(),
-                          ),
-                        ),
-                      );
-                    } else {
-                      _fmapController.move(latlong.LatLng(state.myLat, state.myLng), 15.5);
-                    }
+                    _moveCamera(
+                      state.myLat,
+                      state.myLng,
+                      zoom: 16.5,
+                      bearing: _headingUp ? state.myHeading.toDouble() : 0.0,
+                    );
                   },
                 ),
-                const SizedBox(height: 12),
-
-                // Emergency SOS Button
+                const SizedBox(height: 10),
                 FloatingActionButton.small(
-                  backgroundColor: AppColors.rose,
+                  backgroundColor: room?.sosActive == true
+                      ? Colors.white
+                      : AppColors.rose,
+                  tooltip: 'Toggle SOS alert',
                   onPressed: () => ref.read(rideProvider.notifier).toggleSOS(),
-                  child: const Icon(Icons.warning_amber_rounded, color: Colors.white),
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    color: room?.sosActive == true
+                        ? AppColors.rose
+                        : Colors.white,
+                  ),
                 ),
               ],
             ),
           ),
 
-          // 🏎️ FLOATING DIGITAL SPEEDOMETER CIRCLE (Left Side)
+          // 🏎️ DIGITAL SPEEDOMETER
           Positioned(
-            left: 16,
-            bottom: 116,
+            left: 14,
+            bottom: 106,
             child: Container(
               width: 58,
               height: 58,
@@ -646,51 +1101,65 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                 color: AppColors.surface,
                 shape: BoxShape.circle,
                 border: Border.all(color: AppColors.cardBorder, width: 2),
-                boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
+                boxShadow: const [
+                  BoxShadow(color: Colors.black45, blurRadius: 10)
+                ],
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
                     '${state.mySpeed}',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.white, fontFamily: 'monospace'),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      fontFamily: 'monospace',
+                    ),
                   ),
                   const Text(
                     'km/h',
-                    style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppColors.textMuted),
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
 
-          // 🏁 BOTTOM GOOGLE MAPS TRIP BAR (ETA, Distance, Arrival Time & Exit)
+          // 🏁 BOTTOM GOOGLE MAPS TRIP BAR
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               decoration: const BoxDecoration(
                 color: AppColors.surface,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
                 boxShadow: [
-                  BoxShadow(color: Colors.black45, blurRadius: 20, offset: Offset(0, -4)),
+                  BoxShadow(
+                    color: Colors.black45,
+                    blurRadius: 20,
+                    offset: Offset(0, -4),
+                  ),
                 ],
               ),
               child: SafeArea(
                 top: false,
                 child: Row(
                   children: [
-                    // Red Exit Navigation Button
                     IconButton.filled(
-                      style: IconButton.styleFrom(backgroundColor: AppColors.rose),
-                      icon: const Icon(Icons.close, color: Colors.white, size: 22),
-                      onPressed: () => ref.read(rideProvider.notifier).leaveRide(),
+                      style:
+                          IconButton.styleFrom(backgroundColor: AppColors.rose),
+                      icon: const Icon(Icons.close,
+                          color: Colors.white, size: 22),
+                      onPressed: () => _confirmExitRide(context),
                     ),
-                    const SizedBox(width: 16),
-
-                    // ETA Metrics (Google Maps exact layout)
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -701,51 +1170,70 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                             textBaseline: TextBaseline.alphabetic,
                             children: [
                               Text(
-                                '$etaMinutes min',
+                                state.hasArrived
+                                    ? 'Arrived'
+                                    : formatDuration(remainingSeconds),
                                 style: const TextStyle(
-                                  fontSize: 22,
+                                  fontSize: 21,
                                   fontWeight: FontWeight.w900,
                                   color: AppColors.emerald,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '(${remainingKm.toStringAsFixed(1)} km)',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.grey.shade400,
+                              if (!state.hasArrived) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  '(${formatDistance(remainingMeters)})',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.grey.shade400,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '$formattedTime arrival · $destName',
-                            style: const TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                            state.hasArrived
+                                ? destName
+                                : '${formatArrivalTime(remainingSeconds)} · $destName',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w600,
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),
                     ),
-
-                    // 👥 Group Riders Badge Button
                     InkWell(
-                      onTap: () => _showRidersBottomSheet(context, riders),
+                      onTap: () => _showRidersBottomSheet(
+                          context, riders, state.myLat, state.myLng),
                       borderRadius: BorderRadius.circular(20),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
                           color: AppColors.card,
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: AppColors.cyan.withValues(alpha: 0.5)),
+                          border: Border.all(
+                              color: AppColors.cyan.withValues(alpha: 0.5)),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.group, color: AppColors.cyan, size: 18),
-                            const SizedBox(width: 6),
-                            Text('${riders.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white)),
+                            const Icon(Icons.group,
+                                color: AppColors.cyan, size: 18),
+                            const SizedBox(width: 5),
+                            Text(
+                              '${riders.length}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Colors.white,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -760,7 +1248,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
-  Widget _buildFloatingButton({required IconData icon, required Color color, required VoidCallback onTap}) {
+  Widget _buildFloatingButton({
+    required IconData icon,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
     return Container(
       width: 44,
       height: 44,
@@ -771,6 +1264,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
         boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
       ),
       child: IconButton(
+        tooltip: tooltip,
         icon: Icon(icon, color: color, size: 20),
         onPressed: onTap,
       ),

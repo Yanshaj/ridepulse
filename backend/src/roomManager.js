@@ -101,15 +101,38 @@ class RoomManager {
     return code;
   }
 
-  createRoom({ code = null, name = "Group Ride", routeKey = "manali", customDestination = null, creatorSocketId = null, safetySettings = {} }) {
+  createRoom({
+    code = null,
+    name = "Group Ride",
+    routeKey = "manali",
+    customDestination = null,
+    creatorSocketId = null,
+    safetySettings = {},
+    route: clientRoute = null,
+    steps: clientSteps = null,
+    totalDistanceMeters = 0,
+    totalDurationSeconds = 0,
+    travelMode = "driving",
+    routeSummary = "",
+    isRealRoute = true,
+    status = "LOBBY"
+  }) {
     const rideCode = code || this.generateRideCode();
     const preset = PRESET_ROUTES[routeKey] || PRESET_ROUTES.manali;
 
     let route = preset.waypoints;
     let origin = preset.origin;
     let destination = preset.destination;
+    let steps = Array.isArray(clientSteps) ? clientSteps : [];
 
-    if (customDestination && customDestination.lat != null && customDestination.lng != null) {
+    if (Array.isArray(clientRoute) && clientRoute.length >= 2) {
+      route = clientRoute;
+      origin = { name: "Start Point", lat: clientRoute[0].lat, lng: clientRoute[0].lng };
+      const lastPt = clientRoute[clientRoute.length - 1];
+      destination = customDestination && customDestination.lat != null
+        ? { name: customDestination.name || "Destination", lat: customDestination.lat, lng: customDestination.lng }
+        : { name: name || "Destination", lat: lastPt.lat, lng: lastPt.lng };
+    } else if (customDestination && customDestination.lat != null && customDestination.lng != null) {
       const startLat = customDestination.originLat || preset.origin.lat;
       const startLng = customDestination.originLng || preset.origin.lng;
       const destLat = customDestination.lat;
@@ -136,12 +159,18 @@ class RoomManager {
       code: rideCode,
       id: rideCode,
       name: name || (customDestination ? `Ride to ${customDestination.name}` : preset.name),
-      status: "LOBBY", // LOBBY -> ACTIVE -> COMPLETED
+      status: status || "LOBBY", // LOBBY -> ACTIVE -> COMPLETED
       createdAt: new Date().toISOString(),
       creatorId: creatorSocketId,
       origin,
       destination,
       route,
+      steps,
+      totalDistanceMeters: totalDistanceMeters || 0,
+      totalDurationSeconds: totalDurationSeconds || 0,
+      travelMode: travelMode || "driving",
+      routeSummary: routeSummary || "",
+      isRealRoute: isRealRoute !== false,
       currentStepIndex: 0,
       safetySettings: {
         maxSeparationMeters: safetySettings.maxSeparationMeters || 2000,
@@ -268,7 +297,7 @@ class RoomManager {
     return { room, rider };
   }
 
-  setDestination(rideCode, destination, customRoute = null) {
+  setDestination(rideCode, destination, customRoute = null, routeMeta = {}) {
     const room = this.getRoom(rideCode);
     if (!room) return null;
 
@@ -283,6 +312,13 @@ class RoomManager {
         { lat: destination.lat, lng: destination.lng, name: destination.name || "Target", instruction: `Navigate to ${destination.name || "Destination"}` }
       ];
     }
+
+    if (Array.isArray(routeMeta.steps)) room.steps = routeMeta.steps;
+    if (routeMeta.totalDistanceMeters != null) room.totalDistanceMeters = routeMeta.totalDistanceMeters;
+    if (routeMeta.totalDurationSeconds != null) room.totalDurationSeconds = routeMeta.totalDurationSeconds;
+    if (routeMeta.travelMode) room.travelMode = routeMeta.travelMode;
+    if (routeMeta.routeSummary != null) room.routeSummary = routeMeta.routeSummary;
+    if (routeMeta.isRealRoute != null) room.isRealRoute = routeMeta.isRealRoute;
 
     return room;
   }
@@ -412,6 +448,12 @@ class RoomManager {
       origin: room.origin,
       destination: room.destination,
       route: room.route,
+      steps: room.steps || [],
+      totalDistanceMeters: room.totalDistanceMeters || 0,
+      totalDurationSeconds: room.totalDurationSeconds || 0,
+      travelMode: room.travelMode || "driving",
+      routeSummary: room.routeSummary || "",
+      isRealRoute: room.isRealRoute !== false,
       currentStepIndex: room.currentStepIndex,
       safetySettings: room.safetySettings,
       simulationActive: room.simulationActive,

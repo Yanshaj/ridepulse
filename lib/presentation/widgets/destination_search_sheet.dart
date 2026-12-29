@@ -7,12 +7,16 @@ class DestinationSearchSheet extends StatefulWidget {
   final double userLat;
   final double userLng;
   final Function(PlaceSearchResult place) onSelectDestination;
+  final Function(PlaceSearchResult place)? onStartNavigationNow;
+  final Function(PlaceSearchResult place)? onPreviewDirections;
 
   const DestinationSearchSheet({
     super.key,
     required this.userLat,
     required this.userLng,
     required this.onSelectDestination,
+    this.onStartNavigationNow,
+    this.onPreviewDirections,
   });
 
   @override
@@ -27,16 +31,30 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
   bool _isLoading = false;
   String _selectedCategory = 'all';
   List<PlaceSearchResult> _results = [];
+  List<PlaceSearchResult> _recentPlaces = [];
   PlaceSearchResult? _selectedPlace;
 
   final List<Map<String, String>> _categories = [
-    {'key': 'all', 'label': '🔥 All Trending'},
-    {'key': 'mountain', 'label': '🏔️ Mountains & Ghats'},
-    {'key': 'coastal', 'label': '🌊 Coastal & Beaches'},
+    {'key': 'all', 'label': 'All'},
+    {'key': 'fuel', 'label': '⛽ Fuel'},
+    {'key': 'restaurant', 'label': '🍽️ Food'},
+    {'key': 'cafe', 'label': '☕ Cafes'},
+    {'key': 'hospital', 'label': '🏥 Hospital'},
+    {'key': 'parking', 'label': '🅿️ Parking'},
+    {'key': 'mountain', 'label': '🏔️ Mountains'},
     {'key': 'landmark', 'label': '🏛️ Landmarks'},
     {'key': 'airport', 'label': '✈️ Airports'},
-    {'key': 'fuel', 'label': '⛽ Fuel & Pitstops'},
   ];
+
+  static const Set<String> _nearbyCategories = {
+    'fuel',
+    'restaurant',
+    'cafe',
+    'hospital',
+    'parking',
+    'atm',
+    'hotel',
+  };
 
   @override
   void initState() {
@@ -51,8 +69,9 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
     super.dispose();
   }
 
-  void _loadInitialDestinations() async {
+  Future<void> _loadInitialDestinations() async {
     setState(() => _isLoading = true);
+    final recents = await _searchService.loadRecentSearches();
     final places = await _searchService.searchPlaces(
       '',
       userLat: widget.userLat,
@@ -61,6 +80,11 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
     );
     if (mounted) {
       setState(() {
+        _recentPlaces = recents.map((p) {
+          final dist = PlaceSearchService.calculateDistanceKm(
+              widget.userLat, widget.userLng, p.lat, p.lng);
+          return p.copyWithDistance(dist);
+        }).toList();
         _results = places;
         _isLoading = false;
       });
@@ -70,13 +94,27 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
   void _onSearchChanged(String query) {
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted) return;
       setState(() => _isLoading = true);
-      final places = await _searchService.searchPlaces(
-        query,
-        userLat: widget.userLat,
-        userLng: widget.userLng,
-        categoryFilter: _selectedCategory,
-      );
+
+      List<PlaceSearchResult> places;
+      if (query.trim().isEmpty && _nearbyCategories.contains(_selectedCategory)) {
+        places = await _searchService.searchNearby(
+          category: _selectedCategory,
+          lat: widget.userLat,
+          lng: widget.userLng,
+        );
+      } else {
+        places = await _searchService.searchPlaces(
+          query,
+          userLat: widget.userLat,
+          userLng: widget.userLng,
+          categoryFilter: _nearbyCategories.contains(_selectedCategory)
+              ? null
+              : _selectedCategory,
+        );
+      }
+
       if (mounted) {
         setState(() {
           _results = places;
@@ -93,6 +131,16 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
     _onSearchChanged(_searchController.text);
   }
 
+  Future<void> _recordAndRun(
+    PlaceSearchResult place,
+    VoidCallback action,
+  ) async {
+    await _searchService.saveRecentSearch(place);
+    if (!mounted) return;
+    Navigator.pop(context);
+    action();
+  }
+
   IconData _getCategoryIcon(String category) {
     switch (category) {
       case 'mountain':
@@ -105,6 +153,16 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
         return Icons.flight_takeoff;
       case 'fuel':
         return Icons.local_gas_station;
+      case 'restaurant':
+        return Icons.restaurant;
+      case 'cafe':
+        return Icons.local_cafe;
+      case 'hospital':
+        return Icons.local_hospital;
+      case 'parking':
+        return Icons.local_parking;
+      case 'atm':
+        return Icons.atm;
       case 'city':
         return Icons.location_city;
       default:
@@ -123,7 +181,13 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
       case 'airport':
         return AppColors.purple;
       case 'fuel':
+      case 'hospital':
         return AppColors.rose;
+      case 'restaurant':
+      case 'cafe':
+        return AppColors.trafficOrange;
+      case 'parking':
+        return AppColors.googleBlue;
       default:
         return AppColors.emerald;
     }
@@ -131,6 +195,10 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final showRecents = _searchController.text.trim().isEmpty &&
+        _selectedCategory == 'all' &&
+        _recentPlaces.isNotEmpty;
+
     return Container(
       height: MediaQuery.of(context).size.height * 0.88,
       decoration: const BoxDecoration(
@@ -161,7 +229,9 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                       color: AppColors.surface,
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: AppColors.cardBorder),
-                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8)],
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black38, blurRadius: 8)
+                      ],
                     ),
                     child: TextField(
                       controller: _searchController,
@@ -169,12 +239,15 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                       style: const TextStyle(color: Colors.white, fontSize: 15),
                       onChanged: _onSearchChanged,
                       decoration: InputDecoration(
-                        hintText: 'Search city, landmark, or address...',
-                        hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 14),
-                        prefixIcon: const Icon(Icons.search, color: AppColors.googleBlue, size: 22),
+                        hintText: 'Search any place, street, or city...',
+                        hintStyle: const TextStyle(
+                            color: AppColors.textMuted, fontSize: 14),
+                        prefixIcon: const Icon(Icons.search,
+                            color: AppColors.googleBlue, size: 22),
                         suffixIcon: _searchController.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.close, color: AppColors.textMuted, size: 18),
+                                icon: const Icon(Icons.close,
+                                    color: AppColors.textMuted, size: 18),
                                 onPressed: () {
                                   _searchController.clear();
                                   _onSearchChanged('');
@@ -182,14 +255,16 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                               )
                             : null,
                         border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                        contentPadding: const EdgeInsets.symmetric(
+                            vertical: 14, horizontal: 16),
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 IconButton(
-                  style: IconButton.styleFrom(backgroundColor: AppColors.surface),
+                  style:
+                      IconButton.styleFrom(backgroundColor: AppColors.surface),
                   icon: const Icon(Icons.close, color: Colors.white70),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -214,8 +289,10 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                       cat['label']!,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? Colors.white : AppColors.textSecondary,
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        color:
+                            isSelected ? Colors.white : AppColors.textSecondary,
                       ),
                     ),
                     selected: isSelected,
@@ -225,16 +302,80 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                     selectedColor: AppColors.googleBlue.withValues(alpha: 0.35),
                     backgroundColor: AppColors.surface,
                     side: BorderSide(
-                      color: isSelected ? AppColors.googleBlue : AppColors.cardBorder,
+                      color: isSelected
+                          ? AppColors.googleBlue
+                          : AppColors.cardBorder,
                     ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20)),
                   ),
                 );
               },
             ),
           ),
 
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+
+          // Recent Searches Section
+          if (showRecents) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'RECENT',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.1,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      await _searchService.clearRecentSearches();
+                      if (mounted) setState(() => _recentPlaces = []);
+                    },
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 0),
+                    ),
+                    child: const Text('Clear',
+                        style:
+                            TextStyle(fontSize: 11, color: AppColors.cyan)),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 44,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: _recentPlaces.length,
+                itemBuilder: (context, i) {
+                  final p = _recentPlaces[i];
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      avatar: const Icon(Icons.history,
+                          size: 16, color: AppColors.textSecondary),
+                      label: Text(
+                        p.title,
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 12),
+                      ),
+                      backgroundColor: AppColors.surface,
+                      side: const BorderSide(color: AppColors.cardBorder),
+                      onPressed: () => setState(() => _selectedPlace = p),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
 
           // Section Title & Loader
           Padding(
@@ -243,9 +384,11 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  _searchController.text.isEmpty
-                      ? 'SUGGESTED DESTINATIONS'
-                      : 'SEARCH RESULTS (${_results.length})',
+                  _searchController.text.isNotEmpty
+                      ? 'SEARCH RESULTS (${_results.length})'
+                      : _nearbyCategories.contains(_selectedCategory)
+                          ? 'NEARBY ${_selectedCategory.toUpperCase()} (${_results.length})'
+                          : 'POPULAR DESTINATIONS',
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -257,7 +400,8 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                   const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.googleBlue),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: AppColors.googleBlue),
                   ),
               ],
             ),
@@ -270,22 +414,28 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.location_off, size: 48, color: AppColors.textMuted),
+                        const Icon(Icons.location_off,
+                            size: 48, color: AppColors.textMuted),
                         const SizedBox(height: 12),
                         Text(
-                          'No places found for "${_searchController.text}"',
-                          style: const TextStyle(color: Colors.white70, fontSize: 14),
+                          _searchController.text.isNotEmpty
+                              ? 'No places found for "${_searchController.text}"'
+                              : 'No nearby results found',
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 14),
                         ),
                         const SizedBox(height: 4),
                         const Text(
-                          'Try searching city name, highway, or landmark',
-                          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          'Try searching city name, street, or landmark',
+                          style: TextStyle(
+                              color: AppColors.textMuted, fontSize: 12),
                         ),
                       ],
                     ),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                     itemCount: _results.length,
                     itemBuilder: (context, index) {
                       final place = _results[index];
@@ -302,7 +452,9 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                           side: BorderSide(
-                            color: isSelected ? AppColors.googleBlue : AppColors.cardBorder,
+                            color: isSelected
+                                ? AppColors.googleBlue
+                                : AppColors.cardBorder,
                             width: isSelected ? 1.5 : 1.0,
                           ),
                         ),
@@ -321,14 +473,17 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                                   decoration: BoxDecoration(
                                     color: catColor.withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: catColor.withValues(alpha: 0.4)),
+                                    border: Border.all(
+                                        color: catColor.withValues(alpha: 0.4)),
                                   ),
-                                  child: Icon(catIcon, color: catColor, size: 22),
+                                  child:
+                                      Icon(catIcon, color: catColor, size: 22),
                                 ),
                                 const SizedBox(width: 14),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         place.title,
@@ -353,17 +508,20 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                                     ],
                                   ),
                                 ),
-                                if (place.distanceKm != null)
+                                if (place.distanceKm != null) ...[
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
                                       color: AppColors.card,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      place.distanceKm! > 1000
-                                          ? '${(place.distanceKm! / 1000).toStringAsFixed(1)}k km'
-                                          : '${place.distanceKm!.toStringAsFixed(0)} km',
+                                      place.distanceKm! < 1
+                                          ? '${(place.distanceKm! * 1000).round()} m'
+                                          : place.distanceKm! > 1000
+                                              ? '${(place.distanceKm! / 1000).toStringAsFixed(1)}k km'
+                                              : '${place.distanceKm!.toStringAsFixed(1)} km',
                                       style: const TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
@@ -371,6 +529,27 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(width: 6),
+                                ],
+                                IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: const Icon(Icons.directions,
+                                      color: AppColors.googleBlue, size: 22),
+                                  tooltip: 'Directions',
+                                  onPressed: () {
+                                    _recordAndRun(place, () {
+                                      if (widget.onPreviewDirections != null) {
+                                        widget.onPreviewDirections!(place);
+                                      } else if (widget.onStartNavigationNow !=
+                                          null) {
+                                        widget.onStartNavigationNow!(place);
+                                      } else {
+                                        widget.onSelectDestination(place);
+                                      }
+                                    });
+                                  },
+                                ),
                               ],
                             ),
                           ),
@@ -386,9 +565,13 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                border: Border.all(color: AppColors.googleBlue.withValues(alpha: 0.4)),
-                boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 16)],
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border.all(
+                    color: AppColors.googleBlue.withValues(alpha: 0.4)),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black54, blurRadius: 16)
+                ],
               ),
               child: SafeArea(
                 top: false,
@@ -398,7 +581,8 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.near_me, color: AppColors.googleBlue, size: 20),
+                        const Icon(Icons.near_me,
+                            color: AppColors.googleBlue, size: 20),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -414,7 +598,9 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                         ),
                         if (_selectedPlace!.distanceKm != null)
                           Text(
-                            '${_selectedPlace!.distanceKm!.toStringAsFixed(1)} km away',
+                            _selectedPlace!.distanceKm! < 1
+                                ? '${(_selectedPlace!.distanceKm! * 1000).round()} m away'
+                                : '${_selectedPlace!.distanceKm!.toStringAsFixed(1)} km away',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
@@ -423,34 +609,113 @@ class _DestinationSearchSheetState extends State<DestinationSearchSheet> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Coordinates: ${_selectedPlace!.lat.toStringAsFixed(4)}, ${_selectedPlace!.lng.toStringAsFixed(4)}',
-                      style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.googleNavGreen,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        ),
-                        icon: const Icon(Icons.navigation, color: Colors.white, size: 20),
-                        label: const Text(
-                          'Start Group Ride to Destination 🚀',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
+                    if (_selectedPlace!.subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _selectedPlace!.subtitle,
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (widget.onPreviewDirections != null) ...[
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.googleBlue,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
+                                ),
+                                icon: const Icon(Icons.directions,
+                                    color: Colors.white, size: 18),
+                                label: const Text(
+                                  'Directions',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  final place = _selectedPlace!;
+                                  _recordAndRun(place, () {
+                                    widget.onPreviewDirections!(place);
+                                  });
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.googleNavGreen,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14)),
+                              ),
+                              icon: const Icon(Icons.navigation,
+                                  color: Colors.white, size: 18),
+                              label: const Text(
+                                'Start',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              onPressed: () {
+                                final place = _selectedPlace!;
+                                _recordAndRun(place, () {
+                                  if (widget.onStartNavigationNow != null) {
+                                    widget.onStartNavigationNow!(place);
+                                  } else {
+                                    widget.onSelectDestination(place);
+                                  }
+                                });
+                              },
+                            ),
                           ),
                         ),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          widget.onSelectDestination(_selectedPlace!);
-                        },
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(
+                                    color: AppColors.cyan, width: 1.4),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14)),
+                              ),
+                              icon: const Icon(Icons.group_add,
+                                  color: AppColors.cyan, size: 17),
+                              label: const Text(
+                                'Group',
+                                style: TextStyle(
+                                  color: AppColors.cyan,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              onPressed: () {
+                                final place = _selectedPlace!;
+                                _recordAndRun(place, () {
+                                  widget.onSelectDestination(place);
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

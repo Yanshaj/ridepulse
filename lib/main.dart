@@ -22,6 +22,17 @@ class RidePulseApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen<AuthState>(authProvider, (prev, next) {
+      final user = next.user;
+      if (user != null &&
+          (prev?.user?.displayName != user.displayName ||
+              prev?.user?.avatar != user.avatar)) {
+        ref
+            .read(rideProvider.notifier)
+            .setProfile(user.displayName, user.avatar);
+      }
+    });
+
     final authState = ref.watch(authProvider);
     final rideState = ref.watch(rideProvider);
 

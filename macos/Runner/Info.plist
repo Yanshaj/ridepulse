@@ -26,6 +26,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>RidePulse needs your location for real-time turn-by-turn navigation and sharing your live position with your ride group.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

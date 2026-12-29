@@ -1,36 +1,163 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'routing_service.dart';
+
+enum LocationPermissionStatus {
+  unknown,
+  checking,
+  granted,
+  serviceDisabled,
+  denied,
+  deniedForever,
+}
 
 class LocationService {
   StreamSubscription<Position>? _positionSubscription;
+  Position? _lastPosition;
 
-  Future<bool> checkPermission() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return false;
+  Future<LocationPermissionStatus> checkAndRequestPermission() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        return LocationPermissionStatus.serviceDisabled;
+      }
 
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) return false;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          return LocationPermissionStatus.denied;
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        return LocationPermissionStatus.deniedForever;
+      }
+
+      return LocationPermissionStatus.granted;
+    } catch (e) {
+      debugPrint('[LocationService] Permission check error: $e');
+      return LocationPermissionStatus.denied;
     }
-
-    if (permission == LocationPermission.deniedForever) return false;
-    return true;
   }
 
-  void startTracking(Function(Position) onPositionChanged) async {
-    final hasPermission = await checkPermission();
-    if (!hasPermission) return;
+  Future<bool> checkPermission() async {
+    return (await checkAndRequestPermission()) ==
+        LocationPermissionStatus.granted;
+  }
 
+  /// Request a single high-accuracy fix for recentering the map.
+  Future<Position?> getCurrentPosition() async {
+    final status = await checkAndRequestPermission();
+    if (status != LocationPermissionStatus.granted) return null;
+
+    try {
+      final current = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 6),
+      );
+      _lastPosition = current;
+      return current;
+    } catch (e) {
+      debugPrint('[LocationService] getCurrentPosition error: $e');
+      try {
+        return await Geolocator.getLastKnownPosition();
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Computes a smooth heading fallback when the GPS chip reports 0/NaN while moving.
+  double resolveHeading(Position pos) {
+    if (pos.heading.isFinite && pos.heading > 0) {
+      return pos.heading;
+    }
+    if (_lastPosition != null) {
+      final movedMeters = RoutingService.distanceMeters(
+        _lastPosition!.latitude,
+        _lastPosition!.longitude,
+        pos.latitude,
+        pos.longitude,
+      );
+      if (movedMeters > 3.0) {
+        return RoutingService.bearingDegrees(
+          _lastPosition!.latitude,
+          _lastPosition!.longitude,
+          pos.latitude,
+          pos.longitude,
+        );
+      }
+      if (_lastPosition!.heading.isFinite && _lastPosition!.heading > 0) {
+        return _lastPosition!.heading;
+      }
+    }
+    return 0.0;
+  }
+
+  Future<LocationPermissionStatus> startTracking(
+    Function(Position) onPositionChanged, {
+    Function(LocationPermissionStatus)? onStatusChanged,
+  }) async {
+    onStatusChanged?.call(LocationPermissionStatus.checking);
+    final status = await checkAndRequestPermission();
+    onStatusChanged?.call(status);
+    if (status != LocationPermissionStatus.granted) return status;
+
+    await _positionSubscription?.cancel();
+
+    // 1. Immediate cached or live fix so map centers quickly on user.
+    try {
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null) {
+        _lastPosition = lastKnown;
+        onPositionChanged(lastKnown);
+      }
+      final current = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 6),
+      );
+      _lastPosition = current;
+      onPositionChanged(current);
+    } catch (e) {
+      debugPrint(
+          '[LocationService] Immediate position fetch error (stream will continue): $e');
+    }
+
+    // 2. Continuous real-time GPS stream.
     const locationSettings = LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 2, // meters
+      distanceFilter: 3, // meters
     );
 
-    _positionSubscription = Geolocator.getPositionStream(locationSettings: locationSettings)
-        .listen((Position position) {
-      onPositionChanged(position);
-    });
+    try {
+      _positionSubscription =
+          Geolocator.getPositionStream(locationSettings: locationSettings)
+              .listen(
+        (Position position) {
+          onPositionChanged(position);
+          _lastPosition = position;
+        },
+        onError: (err) => debugPrint('[LocationService] Stream error: $err'),
+      );
+    } catch (e) {
+      debugPrint('[LocationService] Failed to listen to position stream: $e');
+    }
+
+    return status;
+  }
+
+  Future<void> openLocationSettings() async {
+    try {
+      await Geolocator.openLocationSettings();
+    } catch (_) {}
+  }
+
+  Future<void> openAppSettings() async {
+    try {
+      await Geolocator.openAppSettings();
+    } catch (_) {}
   }
 
   void stopTracking() {

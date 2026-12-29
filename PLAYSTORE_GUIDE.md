@@ -75,31 +75,51 @@ keyAlias=upload
 storeFile=upload-keystore.jks
 ```
 
----
-
-## 📦 4. Building the Production App Bundle (.aab)
-
-To generate the final `.aab` file for Google Play Console upload:
-
-```bash
-cd /Users/yanshajkamboj/.gemini/antigravity-ide/scratch/group_ride_flutter
-flutter build appbundle --release
-```
-
-The output file will be located at:
-`build/app/outputs/bundle/release/app-release.aab`
+### Keystore Fingerprints (Google Play App Signing)
+* **SHA-1**: `41:9E:AA:A6:30:F4:3A:56:19:F7:58:FD:D3:7D:EF:13:20:0C:5F:62`
+* **SHA-256**: `92:60:7D:A7:45:3F:98:2A:78:F6:61:19:4C:CB:08:84:E0:16:35:C2:EB:65:EC:31:59:80:BB:4A:48:FE:EF:BE`
 
 ---
 
-## 📋 5. Google Play Console Submission Checklist
+## 📦 4. Production App Bundle (.aab) - BUILT & READY!
 
-1. **Create App in Google Play Console**: Select **App**, **Free**, and Category **Navigation & Maps**.
-2. **Upload Graphics**:
-   * App icon (`app_icon_512.jpg`)
-   * Feature graphic (`feature_graphic_1024.jpg`)
-   * Phone screenshots (capture from emulator/device).
-3. **Data Safety Declaration**:
-   * Location data: Collected strictly during active ride sessions for live group navigation.
-4. **14-Day Closed Beta Test**:
-   * Invite 20 friends or beta testers to join the closed testing track.
-   * After 14 days, click **Apply for Production Access**!
+The production signed Android App Bundle has been compiled and is ready on your Desktop:
+* **Play Store Bundle**: `~/Desktop/RidePulse.aab` (55 MB)
+* **Direct Test APK**: `~/Desktop/RidePulse.apk` (57 MB)
+
+---
+
+## 📋 5. Google Play Console Submission Steps (Click-by-Click)
+
+1. **Go to Google Play Console**:
+   * Open [play.google.com/console](https://play.google.com/console) and sign in.
+2. **Create New App**:
+   * Click **Create app** (top right).
+   * App Name: `RidePulse: Group Navigation`
+   * Default language: `English (United States)`
+   * App or game: `App`
+   * Free or paid: `Free`
+   * Accept Declarations and click **Create app**.
+3. **Set Up Store Listing**:
+   * Go to **Grow ➔ Store presence ➔ Main store listing**.
+   * Copy the **Title**, **Short Description**, and **Full Description** from Section 2 above.
+   * Upload App Icon: `~/Desktop/RidePulse_Icon_512.jpg`
+   * Upload Feature Graphic: `~/Desktop/RidePulse_Feature_Graphic_1024.jpg`
+   * Upload 2–4 phone screenshots.
+4. **Complete App Content Questionnaire**:
+   * Privacy Policy URL: (Host your policy or use Render backend URL).
+   * App access: All functionality is available without special access.
+   * Ads: Choose "No, my app does not contain ads".
+   * Content rating: Complete the questionnaire (Ratings will be PEGI 3 / Everyone).
+   * Target audience: 18 and over / General.
+   * News app: No.
+   * COVID-19 tracing: No.
+   * Data Safety:
+     * Location: Ephemeral, shared with ride room members only during active ride sessions. Not shared with 3rd parties.
+5. **Create Closed Testing / Production Release**:
+   * Go to **Release ➔ Production** (or **Closed testing** for new developer accounts).
+   * Click **Create new release**.
+   * Drag and drop **`~/Desktop/RidePulse.aab`** into the upload box.
+   * Release name: `1.0.0 (1)`
+   * Release notes: `Initial release of RidePulse - Real-time group navigation and live GPS radar.`
+   * Click **Next** ➔ **Save and Publish**!

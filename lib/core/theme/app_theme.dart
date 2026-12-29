@@ -14,9 +14,13 @@ class AppTheme {
         surface: AppColors.surface,
         error: AppColors.rose,
       ),
-      textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme).copyWith(
-        displayLarge: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w800),
-        titleLarge: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700),
+      textTheme:
+          GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme)
+              .copyWith(
+        displayLarge: const TextStyle(
+            color: AppColors.textPrimary, fontWeight: FontWeight.w800),
+        titleLarge: const TextStyle(
+            color: AppColors.textPrimary, fontWeight: FontWeight.w700),
         bodyLarge: const TextStyle(color: AppColors.textPrimary),
         bodyMedium: const TextStyle(color: AppColors.textSecondary),
       ),
@@ -33,7 +37,8 @@ class AppTheme {
           backgroundColor: AppColors.cyan,
           foregroundColor: AppColors.background,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
         ),
       ),

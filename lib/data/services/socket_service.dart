@@ -1,70 +1,102 @@
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 import '../models/ride_room.dart';
+import '../models/route_models.dart';
 
 class SocketService {
-  late socket_io.Socket socket;
+  socket_io.Socket? _socket;
   Function(RideRoom)? onRoomState;
   Function(String)? onRideStarted;
   Function(bool)? onConnectionStatus;
+  Function(String)? onRoomError;
 
   // Live Cloud WebSockets Server URL on Render.com
   static String customServerUrl = 'https://ridepulse-06mp.onrender.com';
+
+  bool get isConnected => _socket?.connected ?? false;
 
   void init({
     required Function(RideRoom) onRoomStateUpdate,
     required Function(String) onRideStartedCallback,
     required Function(bool) onConnectionChanged,
+    Function(String)? onError,
   }) {
     onRoomState = onRoomStateUpdate;
     onRideStarted = onRideStartedCallback;
     onConnectionStatus = onConnectionChanged;
+    onRoomError = onError;
 
     final String serverUrl = customServerUrl;
 
-    socket = socket_io.io(
+    final s = socket_io.io(
       serverUrl,
       socket_io.OptionBuilder()
           .setTransports(['websocket', 'polling'])
           .enableAutoConnect()
+          .enableReconnection()
+          .setReconnectionAttempts(999)
+          .setReconnectionDelay(2000)
           .build(),
     );
+    _socket = s;
 
-    socket.onConnect((_) {
+    s.onConnect((_) {
       debugPrint('[Socket] Connected to live cloud server: $serverUrl');
       onConnectionStatus?.call(true);
     });
 
-    socket.onDisconnect((_) {
+    s.onDisconnect((_) {
       debugPrint('[Socket] Disconnected from server');
       onConnectionStatus?.call(false);
     });
 
-    socket.on('room:state', (data) {
-      if (data is Map<String, dynamic>) {
-        final room = RideRoom.fromJson(data);
-        onRoomState?.call(room);
-      }
+    s.onConnectError((err) {
+      debugPrint('[Socket] Connection error: $err');
+      onConnectionStatus?.call(false);
     });
 
-    socket.on('room:joined', (data) {
+    s.on('ride:created', (data) {
       if (data is Map && data['roomState'] != null) {
-        final room = RideRoom.fromJson(Map<String, dynamic>.from(data['roomState']));
+        final room =
+            RideRoom.fromJson(Map<String, dynamic>.from(data['roomState']));
         onRoomState?.call(room);
       }
     });
 
-    socket.on('ride:started', (data) {
+    s.on('room:state', (data) {
+      if (data is Map) {
+        final room = RideRoom.fromJson(Map<String, dynamic>.from(data));
+        onRoomState?.call(room);
+      }
+    });
+
+    s.on('room:joined', (data) {
+      if (data is Map && data['roomState'] != null) {
+        final room =
+            RideRoom.fromJson(Map<String, dynamic>.from(data['roomState']));
+        onRoomState?.call(room);
+      }
+    });
+
+    s.on('ride:started', (data) {
       if (data is Map && data['code'] != null) {
         onRideStarted?.call(data['code'] as String);
       }
+    });
+
+    s.on('room:error', (data) {
+      final msg = data is Map
+          ? (data['error']?.toString() ?? 'Unable to join room')
+          : data.toString();
+      onRoomError?.call(msg);
     });
   }
 
   void updateServerUrl(String url) {
     customServerUrl = url;
-    socket.disconnect();
-    socket.dispose();
+    _socket?.disconnect();
+    _socket?.dispose();
+    _socket = null;
   }
 
   void createRide({
@@ -72,14 +104,35 @@ class SocketService {
     required String routeKey,
     required String riderName,
     required String avatar,
+    String? rideCode,
     Map<String, dynamic>? customDestination,
+    RouteOption? routeOption,
+    bool autoStart = false,
   }) {
-    socket.emit('ride:create', {
+    _socket?.emit('ride:create', {
+      if (rideCode != null && rideCode.isNotEmpty) 'code': rideCode,
       'rideName': rideName,
       'routeKey': routeKey,
       'riderName': riderName,
       'avatar': avatar,
+      'autoStart': autoStart,
       if (customDestination != null) 'customDestination': customDestination,
+      if (routeOption != null) ...{
+        'route': routeOption.polyline
+            .map((p) => {
+                  'lat': p.latitude,
+                  'lng': p.longitude,
+                  'name': '',
+                  'instruction': '',
+                })
+            .toList(),
+        'steps': routeOption.steps.map((s) => s.toJson()).toList(),
+        'totalDistanceMeters': routeOption.totalDistanceMeters,
+        'totalDurationSeconds': routeOption.totalDurationSeconds,
+        'travelMode': routeOption.travelMode.name,
+        'routeSummary': routeOption.summary,
+        'isRealRoute': routeOption.isRealRoute,
+      },
     });
   }
 
@@ -90,7 +143,7 @@ class SocketService {
     required double lat,
     required double lng,
   }) {
-    socket.emit('ride:join', {
+    _socket?.emit('ride:join', {
       'rideCode': rideCode,
       'riderName': riderName,
       'avatar': avatar,
@@ -99,8 +152,35 @@ class SocketService {
     });
   }
 
+  void updateDestination({
+    required String rideCode,
+    required String name,
+    required double lat,
+    required double lng,
+    required RouteOption routeOption,
+  }) {
+    _socket?.emit('destination:update', {
+      'rideCode': rideCode,
+      'destination': {'name': name, 'lat': lat, 'lng': lng},
+      'customRoute': routeOption.polyline
+          .map((p) => {
+                'lat': p.latitude,
+                'lng': p.longitude,
+                'name': '',
+                'instruction': '',
+              })
+          .toList(),
+      'steps': routeOption.steps.map((s) => s.toJson()).toList(),
+      'totalDistanceMeters': routeOption.totalDistanceMeters,
+      'totalDurationSeconds': routeOption.totalDurationSeconds,
+      'travelMode': routeOption.travelMode.name,
+      'routeSummary': routeOption.summary,
+      'isRealRoute': routeOption.isRealRoute,
+    });
+  }
+
   void startRide(String rideCode) {
-    socket.emit('ride:start', {'rideCode': rideCode});
+    _socket?.emit('ride:start', {'rideCode': rideCode});
   }
 
   void updateLocation({
@@ -112,7 +192,7 @@ class SocketService {
     required double accuracy,
     required int battery,
   }) {
-    socket.emit('location:update', {
+    _socket?.emit('location:update', {
       'rideCode': rideCode,
       'lat': lat,
       'lng': lng,
@@ -125,18 +205,19 @@ class SocketService {
   }
 
   void toggleSOS(bool status) {
-    socket.emit('sos:toggle', {'status': status});
+    _socket?.emit('sos:toggle', {'status': status});
   }
 
   void toggleSimulation(String rideCode, bool active) {
-    socket.emit('simulation:toggle', {'rideCode': rideCode, 'active': active});
+    _socket?.emit('simulation:toggle', {'rideCode': rideCode, 'active': active});
   }
 
   void leaveRide() {
-    socket.emit('ride:leave');
+    _socket?.emit('ride:leave');
   }
 
   void dispose() {
-    socket.dispose();
+    _socket?.dispose();
+    _socket = null;
   }
 }

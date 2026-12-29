@@ -4,8 +4,8 @@ class UserProfile {
   final String phoneNumber;
   final String email;
   final String avatar;
-  final String vehicleModel; // e.g. "Royal Enfield Himalayan 450"
-  final String vehicleType;  // "Motorcycle", "Bicycle", "Car"
+  final String vehicleModel;
+  final String vehicleType; // "Motorcycle", "Car", "Bicycle", "Scooter"
   final String emergencyContact;
   final String bloodGroup;
   final double totalKmRidden;
@@ -14,15 +14,15 @@ class UserProfile {
   UserProfile({
     required this.id,
     required this.displayName,
-    this.phoneNumber = '+91 98765 43210',
-    this.email = 'yanshaj@ridepulse.app',
+    this.phoneNumber = '',
+    this.email = '',
     this.avatar = '🏍️',
-    this.vehicleModel = 'Himalayan 450 🏔️',
+    this.vehicleModel = '',
     this.vehicleType = 'Motorcycle',
-    this.emergencyContact = '+91 98765 00000 (Dad)',
-    this.bloodGroup = 'O+',
-    this.totalKmRidden = 1428.5,
-    this.completedRidesCount = 18,
+    this.emergencyContact = '',
+    this.bloodGroup = '',
+    this.totalKmRidden = 0.0,
+    this.completedRidesCount = 0,
   });
 
   UserProfile copyWith({
@@ -69,15 +69,15 @@ class UserProfile {
 
   factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
         id: json['id'] as String? ?? 'user_1',
-        displayName: json['displayName'] as String? ?? 'Yanshaj',
-        phoneNumber: json['phoneNumber'] as String? ?? '+91 98765 43210',
-        email: json['email'] as String? ?? 'yanshaj@ridepulse.app',
+        displayName: json['displayName'] as String? ?? 'Rider',
+        phoneNumber: json['phoneNumber'] as String? ?? '',
+        email: json['email'] as String? ?? '',
         avatar: json['avatar'] as String? ?? '🏍️',
-        vehicleModel: json['vehicleModel'] as String? ?? 'Himalayan 450 🏔️',
+        vehicleModel: json['vehicleModel'] as String? ?? '',
         vehicleType: json['vehicleType'] as String? ?? 'Motorcycle',
-        emergencyContact: json['emergencyContact'] as String? ?? '+91 98765 00000',
-        bloodGroup: json['bloodGroup'] as String? ?? 'O+',
-        totalKmRidden: (json['totalKmRidden'] as num?)?.toDouble() ?? 1428.5,
-        completedRidesCount: (json['completedRidesCount'] as num?)?.toInt() ?? 18,
+        emergencyContact: json['emergencyContact'] as String? ?? '',
+        bloodGroup: json['bloodGroup'] as String? ?? '',
+        totalKmRidden: (json['totalKmRidden'] as num?)?.toDouble() ?? 0.0,
+        completedRidesCount: (json['completedRidesCount'] as num?)?.toInt() ?? 0,
       );
 }

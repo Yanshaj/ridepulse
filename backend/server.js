@@ -81,13 +81,22 @@ io.on("connection", (socket) => {
   console.log(`[WebSocket] Client connected: ${socket.id}`);
 
   // Create Ride
-  socket.on("ride:create", ({ rideName, routeKey, customDestination, riderName, avatar, safetySettings }) => {
+  socket.on("ride:create", ({ code, rideName, routeKey, customDestination, riderName, avatar, safetySettings, route, steps, totalDistanceMeters, totalDurationSeconds, travelMode, routeSummary, isRealRoute, autoStart }) => {
     const room = roomManager.createRoom({
+      code,
       name: rideName,
       routeKey,
       customDestination,
       creatorSocketId: socket.id,
-      safetySettings
+      safetySettings,
+      route,
+      steps,
+      totalDistanceMeters,
+      totalDurationSeconds,
+      travelMode,
+      routeSummary,
+      isRealRoute,
+      status: autoStart ? "ACTIVE" : "LOBBY"
     });
 
     const { rider } = roomManager.addRider(room.code, socket.id, {
@@ -105,12 +114,17 @@ io.on("connection", (socket) => {
 
   // Join Ride with 6-digit code
   socket.on("ride:join", ({ rideCode, riderName, avatar, lat, lng }) => {
-    const code = rideCode ? rideCode.toString().trim() : "482731";
+    const code = rideCode ? rideCode.toString().trim() : "";
+    if (!code) {
+      socket.emit("room:error", { error: "Please enter a valid 6-digit ride code." });
+      return;
+    }
+
     let room = roomManager.getRoom(code);
 
     if (!room) {
-      // Auto-create room if code doesn't exist
-      room = roomManager.createRoom({ code });
+      socket.emit("room:error", { error: `Ride room ${code} not found. Ask your ride leader for the latest 6-digit code.` });
+      return;
     }
 
     const { rider } = roomManager.addRider(code, socket.id, {
@@ -155,9 +169,16 @@ io.on("connection", (socket) => {
     }
   });
 
-  // Change destination / Navigate to Rider
-  socket.on("destination:update", ({ rideCode, destination, customRoute }) => {
-    const room = roomManager.setDestination(rideCode, destination, customRoute);
+  // Change destination / Navigate to Rider (preserves full road-snapped route & steps)
+  socket.on("destination:update", ({ rideCode, destination, customRoute, steps, totalDistanceMeters, totalDurationSeconds, travelMode, routeSummary, isRealRoute }) => {
+    const room = roomManager.setDestination(rideCode, destination, customRoute, {
+      steps,
+      totalDistanceMeters,
+      totalDurationSeconds,
+      travelMode,
+      routeSummary,
+      isRealRoute
+    });
     if (room) {
       const roomState = roomManager.getRoomState(rideCode);
       io.to(rideCode).emit("room:state", roomState);
