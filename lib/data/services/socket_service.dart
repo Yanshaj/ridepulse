@@ -9,6 +9,7 @@ class SocketService {
   Function(String)? onRideStarted;
   Function(bool)? onConnectionStatus;
   Function(String)? onRoomError;
+  Function(Map<String, dynamic>)? onGroupPing;
 
   // Live Cloud WebSockets Server URL on Render.com
   static String customServerUrl = 'https://ridepulse-06mp.onrender.com';
@@ -20,11 +21,13 @@ class SocketService {
     required Function(String) onRideStartedCallback,
     required Function(bool) onConnectionChanged,
     Function(String)? onError,
+    Function(Map<String, dynamic>)? onPing,
   }) {
     onRoomState = onRoomStateUpdate;
     onRideStarted = onRideStartedCallback;
     onConnectionStatus = onConnectionChanged;
     onRoomError = onError;
+    onGroupPing = onPing;
 
     final String serverUrl = customServerUrl;
 
@@ -89,6 +92,12 @@ class SocketService {
           ? (data['error']?.toString() ?? 'Unable to join room')
           : data.toString();
       onRoomError?.call(msg);
+    });
+
+    s.on('group:ping', (data) {
+      if (data is Map) {
+        onGroupPing?.call(Map<String, dynamic>.from(data));
+      }
     });
   }
 
@@ -206,6 +215,20 @@ class SocketService {
 
   void toggleSOS(bool status) {
     _socket?.emit('sos:toggle', {'status': status});
+  }
+
+  void sendQuickPing({
+    required String type,
+    required String message,
+    required double lat,
+    required double lng,
+  }) {
+    _socket?.emit('group:ping', {
+      'type': type,
+      'message': message,
+      'lat': lat,
+      'lng': lng,
+    });
   }
 
   void toggleSimulation(String rideCode, bool active) {

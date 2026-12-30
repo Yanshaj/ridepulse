@@ -35,6 +35,53 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   PlaceSearchResult? _selectedPin;
   bool _isReverseGeocoding = false;
+  Map<String, PlaceSearchResult> _favorites = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFavorites();
+  }
+
+  Future<void> _loadFavorites() async {
+    final favs = await ref.read(placeSearchServiceProvider).loadFavoritePlaces();
+    if (mounted) {
+      setState(() => _favorites = favs);
+    }
+  }
+
+  Future<void> _saveFavorite(String slot, PlaceSearchResult place) async {
+    await ref.read(placeSearchServiceProvider).saveFavoritePlace(slot, place);
+    if (!mounted) return;
+    setState(() => _favorites = {..._favorites, slot: place});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Saved "${place.title}" as ${slot == 'home' ? 'Home' : 'Work'}',
+        ),
+        backgroundColor: AppColors.googleNavGreen,
+      ),
+    );
+  }
+
+  void _handleFavoriteTap(String slot) {
+    final saved = _favorites[slot];
+    if (saved != null) {
+      _openDirectionsPreview(saved);
+      return;
+    }
+    final state = ref.read(rideProvider);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DestinationSearchSheet(
+        userLat: state.myLat,
+        userLng: state.myLng,
+        onSelectDestination: (place) => _saveFavorite(slot, place),
+      ),
+    );
+  }
 
   static const List<Map<String, dynamic>> _exploreChips = [
     {'key': 'fuel', 'label': 'Fuel', 'icon': Icons.local_gas_station},
@@ -764,69 +811,114 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
 
-                  // Google Maps Explore Nearby Category Chips
+                  // Google Maps Saved Places (Home/Work) + Explore Nearby Chips
                   SizedBox(
                     height: 38,
-                    child: ListView.builder(
+                    child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
-                      itemCount: _exploreChips.length,
-                      itemBuilder: (context, index) {
-                        final chip = _exploreChips[index];
-                        final key = chip['key'] as String;
-                        final active = _activeNearbyCategory == key;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Material(
-                            color: active
-                                ? AppColors.googleBlue
-                                : AppColors.surface,
-                            elevation: 3,
-                            borderRadius: BorderRadius.circular(20),
-                            child: InkWell(
+                      children: [
+                        ...['home', 'work'].map((slot) {
+                          final saved = _favorites[slot];
+                          final isHome = slot == 'home';
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Material(
+                              color: saved != null
+                                  ? AppColors.googleNavDarkGreen
+                                  : AppColors.surface,
+                              elevation: 3,
                               borderRadius: BorderRadius.circular(20),
-                              onTap: () => _toggleNearbyCategory(key),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (active && _isSearchingNearby)
-                                      const SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () => _handleFavoriteTap(slot),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 6),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        isHome ? Icons.home : Icons.work,
+                                        size: 16,
+                                        color: saved != null
+                                            ? AppColors.emerald
+                                            : AppColors.textSecondary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        isHome
+                                            ? (saved != null ? 'Home' : 'Set Home')
+                                            : (saved != null ? 'Work' : 'Set Work'),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
                                           color: Colors.white,
                                         ),
-                                      )
-                                    else
-                                      Icon(
-                                        chip['icon'] as IconData,
-                                        size: 16,
-                                        color: active
-                                            ? Colors.white
-                                            : AppColors.cyan,
                                       ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      chip['label'] as String,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: active
-                                            ? Colors.white
-                                            : Colors.white70,
-                                      ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        }),
+                        ..._exploreChips.map((chip) {
+                          final key = chip['key'] as String;
+                          final active = _activeNearbyCategory == key;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Material(
+                              color: active
+                                  ? AppColors.googleBlue
+                                  : AppColors.surface,
+                              elevation: 3,
+                              borderRadius: BorderRadius.circular(20),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () => _toggleNearbyCategory(key),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 6),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (active && _isSearchingNearby)
+                                        const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      else
+                                        Icon(
+                                          chip['icon'] as IconData,
+                                          size: 16,
+                                          color: active
+                                              ? Colors.white
+                                              : AppColors.cyan,
+                                        ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        chip['label'] as String,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: active
+                                              ? Colors.white
+                                              : Colors.white70,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   ),
                 ],
@@ -1107,6 +1199,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       },
                     );
                   },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: () => _saveFavorite('home', pin),
+                  icon: const Icon(Icons.home_outlined,
+                      size: 16, color: AppColors.emerald),
+                  label: const Text('Save as Home',
+                      style: TextStyle(color: AppColors.emerald, fontSize: 12)),
+                ),
+                const SizedBox(width: 6),
+                TextButton.icon(
+                  onPressed: () => _saveFavorite('work', pin),
+                  icon: const Icon(Icons.work_outline,
+                      size: 16, color: AppColors.cyan),
+                  label: const Text('Save as Work',
+                      style: TextStyle(color: AppColors.cyan, fontSize: 12)),
                 ),
               ],
             ),

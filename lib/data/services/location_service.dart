@@ -125,11 +125,8 @@ class LocationService {
           '[LocationService] Immediate position fetch error (stream will continue): $e');
     }
 
-    // 2. Continuous real-time GPS stream.
-    const locationSettings = LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 3, // meters
-    );
+    // 2. Continuous real-time GPS stream (background-ready on Android & iOS).
+    final LocationSettings locationSettings = _buildLocationSettings();
 
     try {
       _positionSubscription =
@@ -146,6 +143,44 @@ class LocationService {
     }
 
     return status;
+  }
+
+  LocationSettings _buildLocationSettings() {
+    if (kIsWeb) {
+      return const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 3,
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 3,
+        intervalDuration: const Duration(seconds: 2),
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'RidePulse Live Navigation',
+          notificationText: 'Tracking GPS & sharing live position with your group',
+          notificationChannelName: 'RidePulse Navigation',
+          enableWakeLock: true,
+          setOngoing: true,
+        ),
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.high,
+        activityType: ActivityType.automotiveNavigation,
+        distanceFilter: 3,
+        pauseLocationUpdatesAutomatically: false,
+        allowBackgroundLocationUpdates: true,
+        showBackgroundLocationIndicator: true,
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 3,
+    );
   }
 
   Future<void> openLocationSettings() async {

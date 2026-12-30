@@ -450,6 +450,109 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
     );
   }
 
+  void _showQuickPingsSheet() {
+    const presets = [
+      {'type': 'fuel', 'emoji': '⛽', 'label': 'Fuel stop needed'},
+      {'type': 'wait', 'emoji': '⏳', 'label': 'Wait up! Catching up'},
+      {'type': 'issue', 'emoji': '🛞', 'label': 'Flat tire / bike issue'},
+      {'type': 'break', 'emoji': '☕', 'label': 'Tea / food break'},
+      {'type': 'photo', 'emoji': '📸', 'label': 'Photo stop here'},
+      {'type': 'regroup', 'emoji': '🤝', 'label': 'Regroup at my pin'},
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBorder,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const Text(
+                'Quick Group Pings',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Alert every rider in your room with your live GPS pin.',
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+              const SizedBox(height: 14),
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 2.6,
+                children: presets.map((p) {
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      ref.read(rideProvider.notifier).sendQuickPing(
+                            p['type']!,
+                            p['label']!,
+                          );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: AppColors.card,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.cardBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(p['emoji']!,
+                              style: const TextStyle(fontSize: 20)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              p['label']!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _confirmExitRide(BuildContext context) {
     showDialog(
       context: context,
@@ -974,6 +1077,81 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                     ),
                   ),
                 ],
+                // Live Group Quick Ping Banner
+                if (state.latestGroupPing != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface.withValues(alpha: 0.96),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                          color: AppColors.cyan.withValues(alpha: 0.7)),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black45, blurRadius: 10)
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          state.latestGroupPing!['avatar']?.toString() ?? '📢',
+                          style: const TextStyle(fontSize: 18),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${state.latestGroupPing!['riderName'] ?? 'Rider'}: ${state.latestGroupPing!['message'] ?? ''}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (state.latestGroupPing!['lat'] != null &&
+                            state.latestGroupPing!['lng'] != null)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 0),
+                            ),
+                            onPressed: () {
+                              final p = state.latestGroupPing!;
+                              final lat = (p['lat'] as num).toDouble();
+                              final lng = (p['lng'] as num).toDouble();
+                              final who = p['riderName']?.toString() ?? 'Rider';
+                              ref.read(rideProvider.notifier).clearLatestPing();
+                              ref
+                                  .read(rideProvider.notifier)
+                                  .rerouteToDestination(
+                                    destName: '$who\'s ping',
+                                    destLat: lat,
+                                    destLng: lng,
+                                  );
+                            },
+                            child: const Text('Route',
+                                style: TextStyle(
+                                    color: AppColors.cyan,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12)),
+                          ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(Icons.close,
+                              color: Colors.white70, size: 16),
+                          onPressed: () =>
+                              ref.read(rideProvider.notifier).clearLatestPing(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1071,6 +1249,25 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen> {
                       bearing: _headingUp ? state.myHeading.toDouble() : 0.0,
                     );
                   },
+                ),
+                const SizedBox(height: 10),
+                _buildFloatingButton(
+                  icon: state.isVoiceMuted
+                      ? Icons.volume_off
+                      : Icons.volume_up,
+                  color: state.isVoiceMuted ? AppColors.textMuted : Colors.white,
+                  tooltip: state.isVoiceMuted
+                      ? 'Unmute voice guidance'
+                      : 'Mute voice guidance',
+                  onTap: () =>
+                      ref.read(rideProvider.notifier).toggleVoiceMute(),
+                ),
+                const SizedBox(height: 10),
+                _buildFloatingButton(
+                  icon: Icons.campaign_outlined,
+                  color: AppColors.amber,
+                  tooltip: 'Send quick group ping',
+                  onTap: _showQuickPingsSheet,
                 ),
                 const SizedBox(height: 10),
                 FloatingActionButton.small(

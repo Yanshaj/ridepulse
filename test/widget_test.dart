@@ -5,6 +5,7 @@ import 'package:group_ride_flutter/main.dart';
 import 'package:group_ride_flutter/data/models/ride_room.dart';
 import 'package:group_ride_flutter/data/services/location_service.dart';
 import 'package:group_ride_flutter/data/services/socket_service.dart';
+import 'package:group_ride_flutter/data/services/voice_guidance_service.dart';
 import 'package:group_ride_flutter/presentation/providers/ride_provider.dart';
 
 class TestMockSocketService extends SocketService {
@@ -14,6 +15,7 @@ class TestMockSocketService extends SocketService {
     required Function(String) onRideStartedCallback,
     required Function(bool) onConnectionChanged,
     Function(String)? onError,
+    Function(Map<String, dynamic>)? onPing,
   }) {
     onConnectionChanged(true);
   }
@@ -33,6 +35,17 @@ class TestMockLocationService extends LocationService {
   }
 }
 
+class TestMockVoiceService extends VoiceGuidanceService {
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> speak(String text) async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
 void main() {
   testWidgets('RidePulseApp renders Google Maps style home screen',
       (WidgetTester tester) async {
@@ -41,6 +54,7 @@ void main() {
         overrides: [
           socketServiceProvider.overrideWithValue(TestMockSocketService()),
           locationServiceProvider.overrideWithValue(TestMockLocationService()),
+          voiceGuidanceServiceProvider.overrideWithValue(TestMockVoiceService()),
         ],
         child: const RidePulseApp(),
       ),
@@ -50,8 +64,9 @@ void main() {
     expect(find.text('Search here'), findsOneWidget);
     expect(find.text('Create Ride'), findsOneWidget);
     expect(find.text('Join Ride'), findsOneWidget);
+    expect(find.text('Set Home'), findsOneWidget);
+    expect(find.text('Set Work'), findsOneWidget);
     expect(find.text('Fuel'), findsOneWidget);
-    expect(find.text('Restaurants'), findsOneWidget);
     // Ensure fake demo banner is gone
     expect(find.textContaining('Instant Demo'), findsNothing);
   });

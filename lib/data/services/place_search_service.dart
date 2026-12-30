@@ -52,6 +52,7 @@ class PlaceSearchResult {
 
 class PlaceSearchService {
   static const String _recentKey = 'ridepulse_recent_places_v1';
+  static const String _favoritesKey = 'ridepulse_favorite_places_v1';
   static const Map<String, String> _nominatimHeaders = {
     'User-Agent': 'RidePulseGroupNavigationApp/1.0 (group-ride-navigation)',
   };
@@ -207,6 +208,46 @@ class PlaceSearchService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_recentKey);
+    } catch (_) {}
+  }
+
+  /// Load saved favorite shortcuts (e.g. 'home', 'work').
+  Future<Map<String, PlaceSearchResult>> loadFavoritePlaces() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_favoritesKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final out = <String, PlaceSearchResult>{};
+      decoded.forEach((k, v) {
+        if (v is Map) {
+          out[k] = PlaceSearchResult.fromJson(Map<String, dynamic>.from(v));
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Save a place shortcut under a slot ('home' or 'work').
+  Future<void> saveFavoritePlace(String slot, PlaceSearchResult place) async {
+    try {
+      final existing = await loadFavoritePlaces();
+      existing[slot] = place;
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = existing.map((k, v) => MapEntry(k, v.toJson()));
+      await prefs.setString(_favoritesKey, jsonEncode(encoded));
+    } catch (_) {}
+  }
+
+  Future<void> removeFavoritePlace(String slot) async {
+    try {
+      final existing = await loadFavoritePlaces();
+      existing.remove(slot);
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = existing.map((k, v) => MapEntry(k, v.toJson()));
+      await prefs.setString(_favoritesKey, jsonEncode(encoded));
     } catch (_) {}
   }
 

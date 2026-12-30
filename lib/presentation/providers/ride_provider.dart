@@ -11,11 +11,13 @@ import '../../data/services/location_service.dart';
 import '../../data/services/place_search_service.dart';
 import '../../data/services/routing_service.dart';
 import '../../data/services/socket_service.dart';
+import '../../data/services/voice_guidance_service.dart';
 
 final socketServiceProvider = Provider((ref) => SocketService());
 final locationServiceProvider = Provider((ref) => LocationService());
 final routingServiceProvider = Provider((ref) => RoutingService());
 final placeSearchServiceProvider = Provider((ref) => PlaceSearchService());
+final voiceGuidanceServiceProvider = Provider((ref) => VoiceGuidanceService());
 
 class RideState {
   final bool isConnected;
@@ -49,6 +51,8 @@ class RideState {
   final bool isOffRoute;
   final bool isRerouting;
   final bool hasArrived;
+  final bool isVoiceMuted;
+  final Map<String, dynamic>? latestGroupPing;
 
   // Real trip telemetry
   final DateTime? tripStartedAt;
@@ -81,6 +85,8 @@ class RideState {
     this.isOffRoute = false,
     this.isRerouting = false,
     this.hasArrived = false,
+    this.isVoiceMuted = false,
+    this.latestGroupPing,
     this.tripStartedAt,
     this.tripDistanceMeters = 0.0,
     this.tripTopSpeedKmh = 0,
@@ -134,6 +140,9 @@ class RideState {
     bool? isOffRoute,
     bool? isRerouting,
     bool? hasArrived,
+    bool? isVoiceMuted,
+    Map<String, dynamic>? latestGroupPing,
+    bool clearPing = false,
     DateTime? tripStartedAt,
     bool clearTrip = false,
     double? tripDistanceMeters,
@@ -171,6 +180,9 @@ class RideState {
       isOffRoute: isOffRoute ?? this.isOffRoute,
       isRerouting: isRerouting ?? this.isRerouting,
       hasArrived: hasArrived ?? this.hasArrived,
+      isVoiceMuted: isVoiceMuted ?? this.isVoiceMuted,
+      latestGroupPing:
+          clearPing ? null : (latestGroupPing ?? this.latestGroupPing),
       tripStartedAt: clearTrip ? null : (tripStartedAt ?? this.tripStartedAt),
       tripDistanceMeters:
           clearTrip ? 0.0 : (tripDistanceMeters ?? this.tripDistanceMeters),
@@ -184,13 +196,16 @@ final rideProvider = StateNotifierProvider<RideNotifier, RideState>((ref) {
   final socketService = ref.watch(socketServiceProvider);
   final locationService = ref.watch(locationServiceProvider);
   final routingService = ref.watch(routingServiceProvider);
-  return RideNotifier(socketService, locationService, routingService);
+  final voiceService = ref.watch(voiceGuidanceServiceProvider);
+  return RideNotifier(
+      socketService, locationService, routingService, voiceService);
 });
 
 class RideNotifier extends StateNotifier<RideState> {
   final SocketService _socketService;
   final LocationService _locationService;
   final RoutingService _routingService;
+  final VoiceGuidanceService _voiceService;
 
   DateTime? _lastRerouteAt;
   double? _lastTrackLat;
@@ -200,7 +215,9 @@ class RideNotifier extends StateNotifier<RideState> {
     this._socketService,
     this._locationService, [
     RoutingService? routingService,
+    VoiceGuidanceService? voiceService,
   ])  : _routingService = routingService ?? RoutingService(),
+        _voiceService = voiceService ?? VoiceGuidanceService(),
         super(const RideState()) {
     _init();
   }
@@ -249,9 +266,56 @@ class RideNotifier extends StateNotifier<RideState> {
       onError: (msg) {
         state = state.copyWith(lastError: msg);
       },
+      onPing: (ping) {
+        state = state.copyWith(latestGroupPing: ping);
+        final sender = ping['riderName']?.toString() ?? 'Rider';
+        final msg = ping['message']?.toString() ?? '';
+        if (sender != state.riderName && msg.isNotEmpty) {
+          _voiceService.speak('$sender says: $msg');
+        }
+      },
     );
 
+    _initVoice();
     _startGpsTracking();
+  }
+
+  Future<void> _initVoice() async {
+    await _voiceService.init();
+    if (mounted) {
+      state = state.copyWith(isVoiceMuted: _voiceService.isMuted);
+    }
+  }
+
+  Future<void> toggleVoiceMute() async {
+    final muted = await _voiceService.toggleMute();
+    if (mounted) {
+      state = state.copyWith(isVoiceMuted: muted);
+    }
+  }
+
+  void clearLatestPing() {
+    state = state.copyWith(clearPing: true);
+  }
+
+  void sendQuickPing(String type, String message) {
+    final ping = {
+      'rideCode': state.currentRoom?.code ?? '',
+      'riderName': state.riderName,
+      'avatar': state.avatar,
+      'type': type,
+      'message': message,
+      'lat': state.myLat,
+      'lng': state.myLng,
+      'timestamp': DateTime.now().toIso8601String(),
+    };
+    state = state.copyWith(latestGroupPing: ping);
+    _socketService.sendQuickPing(
+      type: type,
+      message: message,
+      lat: state.myLat,
+      lng: state.myLng,
+    );
   }
 
   Future<void> _startGpsTracking() async {
@@ -357,6 +421,19 @@ class RideNotifier extends StateNotifier<RideState> {
       hasArrived: progress.hasArrived,
     );
 
+    if (state.currentScreen == 'NAVIGATING') {
+      final step = room.steps.isNotEmpty
+          ? room.steps[progress.activeStepIndex.clamp(0, room.steps.length - 1)]
+          : null;
+      _voiceService.updateForProgress(
+        currentStep: step,
+        stepIndex: progress.activeStepIndex,
+        distanceToStepMeters: progress.distanceToNextStepMeters,
+        hasArrived: progress.hasArrived,
+        destinationName: room.destinationName,
+      );
+    }
+
     if (allowAutoReroute &&
         progress.isOffRoute &&
         !state.isRerouting &&
@@ -366,6 +443,7 @@ class RideNotifier extends StateNotifier<RideState> {
       if (_lastRerouteAt == null ||
           now.difference(_lastRerouteAt!).inSeconds >= 15) {
         _lastRerouteAt = now;
+        _voiceService.speak('Rerouting');
         rerouteToDestination(
           destName: room.destinationName,
           destLat: room.destinationLat!,
@@ -620,6 +698,7 @@ class RideNotifier extends StateNotifier<RideState> {
 
     _lastTrackLat = state.myLat;
     _lastTrackLng = state.myLng;
+    _voiceService.resetForNewRoute();
 
     state = state.copyWith(
       currentRoom: activeRoom,
@@ -852,6 +931,8 @@ class RideNotifier extends StateNotifier<RideState> {
 
   void leaveRide() {
     _socketService.leaveRide();
+    _voiceService.stop();
+    _voiceService.resetForNewRoute();
     _lastTrackLat = null;
     _lastTrackLng = null;
     _lastRerouteAt = null;
@@ -860,6 +941,7 @@ class RideNotifier extends StateNotifier<RideState> {
       clearRoom: true,
       clearTrip: true,
       clearError: true,
+      clearPing: true,
       isOffRoute: false,
       isRerouting: false,
       hasArrived: false,

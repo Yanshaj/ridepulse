@@ -7,17 +7,31 @@ import 'package:group_ride_flutter/data/services/location_service.dart';
 import 'package:group_ride_flutter/data/services/place_search_service.dart';
 import 'package:group_ride_flutter/data/services/routing_service.dart';
 import 'package:group_ride_flutter/data/services/socket_service.dart';
+import 'package:group_ride_flutter/data/services/voice_guidance_service.dart';
 import 'package:group_ride_flutter/presentation/providers/ride_provider.dart';
 
 class MockSocketService extends SocketService {
+  Map<String, dynamic>? lastPing;
+
   @override
   void init({
     required Function(RideRoom) onRoomStateUpdate,
     required Function(String) onRideStartedCallback,
     required Function(bool) onConnectionChanged,
     Function(String)? onError,
+    Function(Map<String, dynamic>)? onPing,
   }) {
     onConnectionChanged(true);
+  }
+
+  @override
+  void sendQuickPing({
+    required String type,
+    required String message,
+    required double lat,
+    required double lng,
+  }) {
+    lastPing = {'type': type, 'message': message, 'lat': lat, 'lng': lng};
   }
 
   @override
@@ -112,15 +126,49 @@ class MockRoutingService extends RoutingService {
   }
 }
 
+class MockVoiceGuidanceService extends VoiceGuidanceService {
+  bool _muted = false;
+
+  @override
+  bool get isMuted => _muted;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<bool> toggleMute() async {
+    _muted = !_muted;
+    return _muted;
+  }
+
+  @override
+  Future<void> speak(String text) async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> updateForProgress({
+    required RouteStep? currentStep,
+    required int stepIndex,
+    required double distanceToStepMeters,
+    required bool hasArrived,
+    required String destinationName,
+  }) async {}
+}
+
 void main() {
   group('RideNotifier State Machine Tests', () {
     late RideNotifier notifier;
+    late MockSocketService mockSocket;
 
     setUp(() {
+      mockSocket = MockSocketService();
       notifier = RideNotifier(
-        MockSocketService(),
+        mockSocket,
         MockLocationService(),
         MockRoutingService(),
+        MockVoiceGuidanceService(),
       );
     });
 
@@ -203,6 +251,23 @@ void main() {
       notifier.leaveRide();
       expect(notifier.state.currentScreen, 'HOME');
       expect(notifier.state.currentRoom, isNull);
+    });
+
+    test('sendQuickPing updates state and emits group:ping', () {
+      notifier.sendQuickPing('fuel', 'Fuel stop needed');
+      expect(notifier.state.latestGroupPing?['type'], 'fuel');
+      expect(notifier.state.latestGroupPing?['message'], 'Fuel stop needed');
+      expect(mockSocket.lastPing?['type'], 'fuel');
+      notifier.clearLatestPing();
+      expect(notifier.state.latestGroupPing, isNull);
+    });
+
+    test('toggleVoiceMute flips mute state', () async {
+      expect(notifier.state.isVoiceMuted, false);
+      await notifier.toggleVoiceMute();
+      expect(notifier.state.isVoiceMuted, true);
+      await notifier.toggleVoiceMute();
+      expect(notifier.state.isVoiceMuted, false);
     });
   });
 }

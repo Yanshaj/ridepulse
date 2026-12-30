@@ -349,6 +349,42 @@ class RoomManager {
     return { room, rider };
   }
 
+  addGroupPing(socketId, { type = "info", message = "", lat = null, lng = null } = {}) {
+    const rideCode = this.socketToRoom.get(socketId);
+    if (!rideCode) return null;
+
+    const room = this.getRoom(rideCode);
+    if (!room) return null;
+
+    const rider = room.riders.get(socketId);
+    if (!rider) return null;
+
+    const cleanMessage = (message || "").toString().trim().slice(0, 120);
+    if (!cleanMessage) return null;
+
+    const ping = {
+      rideCode: room.code,
+      riderId: rider.id,
+      riderName: rider.name,
+      avatar: rider.avatar,
+      type,
+      message: cleanMessage,
+      lat: lat != null ? Number(lat) : rider.lat,
+      lng: lng != null ? Number(lng) : rider.lng,
+      timestamp: new Date().toISOString()
+    };
+
+    room.alerts.unshift({
+      type: "PING",
+      message: `${rider.avatar} ${rider.name}: ${cleanMessage}`,
+      riderName: rider.name,
+      timestamp: ping.timestamp
+    });
+    if (room.alerts.length > 20) room.alerts.pop();
+
+    return { room, ping };
+  }
+
   // Periodic health check for stale GPS updates across all active rooms
   checkStaleRiders() {
     const now = Date.now();

@@ -30,6 +30,10 @@
 	<string>RidePulse needs your location for real-time turn-by-turn navigation and sharing your live position with your ride group.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>RidePulse uses background location so your group ride can keep tracking your live position while navigating.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

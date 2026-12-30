@@ -209,6 +209,16 @@ io.on("connection", (socket) => {
     }
   });
 
+  // One-tap Group Quick Ping ("Fuel stop", "Wait up", "Flat tire", etc.)
+  socket.on("group:ping", ({ type, message, lat, lng }) => {
+    const result = roomManager.addGroupPing(socket.id, { type, message, lat, lng });
+    if (result) {
+      io.to(result.room.code).emit("group:ping", result.ping);
+      io.to(result.room.code).emit("room:state", roomManager.getRoomState(result.room.code));
+      console.log(`[WebSocket] Group ping in ${result.room.code}: ${result.ping.riderName} -> ${result.ping.message}`);
+    }
+  });
+
   // Leave Ride
   socket.on("ride:leave", () => {
     const result = roomManager.removeRider(socket.id);
